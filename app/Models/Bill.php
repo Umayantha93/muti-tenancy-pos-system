@@ -76,6 +76,8 @@ class Bill extends Model
 
     public const JOB_KIND_PAINT = 'paint';
 
+    public const JOB_KIND_INSTALLATION = 'installation';
+
     public const PAINT_MODE_PANEL = 'panel';
 
     public const PAINT_MODE_PACKAGE = 'package';

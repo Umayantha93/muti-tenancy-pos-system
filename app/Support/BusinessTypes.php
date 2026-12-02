@@ -646,6 +646,11 @@ class BusinessTypes
 
             return $type === self::GARAGE && $user->canAccessFeature('admit_paint');
         }
+        if ($kind === Bill::JOB_KIND_INSTALLATION) {
+            $type = self::normalizeLegacy((string) ($user->tenant?->business_type ?? self::GARAGE));
+
+            return $type === self::AC_SERVICE;
+        }
         if ($kind === Bill::JOB_KIND_BOTH) {
             $type = self::normalizeLegacy((string) ($user->tenant?->business_type ?? self::GARAGE));
             if ($type !== self::GARAGE || ! $user->canAccessFeature('admit_combined')) {

@@ -11,6 +11,7 @@ use App\Models\Part;
 use App\Models\StockReceiptItem;
 use App\Models\Tenant;
 use App\Models\User;
+use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -150,6 +151,45 @@ class OwnerOpsTest extends TestCase
             'amount' => 20,
         ])->assertOk()->json();
         $this->assertEquals(20, (float) $personalProgress['progress_amount']);
+    }
+
+    public function test_a_tenant_user_can_change_their_own_password(): void
+    {
+        $owner = $this->garageUser();
+        Sanctum::actingAs($owner);
+
+        $this->putJson('/api/me/password', [
+            'current_password' => 'wrong-password',
+            'password' => 'new-password-1',
+            'password_confirmation' => 'new-password-1',
+        ])->assertStatus(422)->assertJsonValidationErrors('current_password');
+
+        $this->putJson('/api/me/password', [
+            'current_password' => 'password',
+            'password' => 'new-password-1',
+            'password_confirmation' => 'different-1',
+        ])->assertStatus(422)->assertJsonValidationErrors('password');
+
+        $this->putJson('/api/me/password', [
+            'current_password' => 'password',
+            'password' => 'new-password-1',
+            'password_confirmation' => 'new-password-1',
+        ])->assertOk();
+
+        $this->assertTrue(Hash::check('new-password-1', $owner->fresh()->password));
+
+        $staff = User::factory()->create([
+            'tenant_id' => $owner->tenant_id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+        Sanctum::actingAs($staff);
+        $this->putJson('/api/me/password', [
+            'current_password' => 'password',
+            'password' => 'staff-password-1',
+            'password_confirmation' => 'staff-password-1',
+        ])->assertOk();
+        $this->assertTrue(Hash::check('staff-password-1', $staff->fresh()->password));
     }
 
     public function test_staff_applies_leave_and_owner_approves(): void

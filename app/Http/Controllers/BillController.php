@@ -34,7 +34,7 @@ class BillController extends Controller
             'closed_kind' => ['nullable', Rule::in(['free', 'refunded'])],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
-            'job_kind' => ['nullable', Rule::in([Bill::JOB_KIND_SERVICE, Bill::JOB_KIND_REPAIR, Bill::JOB_KIND_BOTH, Bill::JOB_KIND_PAINT, Bill::JOB_KIND_PARTS_SALE])],
+            'job_kind' => ['nullable', Rule::in([Bill::JOB_KIND_SERVICE, Bill::JOB_KIND_REPAIR, Bill::JOB_KIND_BOTH, Bill::JOB_KIND_PAINT, Bill::JOB_KIND_PARTS_SALE, Bill::JOB_KIND_INSTALLATION])],
             'subject' => ['nullable', Rule::in(['vehicle', 'appliance'])],
             'assigned_to_me' => ['nullable', 'boolean'],
             'open_only' => ['nullable', 'boolean'],
@@ -108,7 +108,7 @@ class BillController extends Controller
             'internal_notes' => ['nullable', 'string'],
             'additional_note_color' => ['nullable', Rule::in(['blue', 'red'])],
             'admission_date' => ['nullable', 'date'],
-            'job_kind' => ['nullable', Rule::in([Bill::JOB_KIND_REPAIR, Bill::JOB_KIND_SERVICE, Bill::JOB_KIND_BOTH, Bill::JOB_KIND_PAINT])],
+            'job_kind' => ['nullable', Rule::in([Bill::JOB_KIND_REPAIR, Bill::JOB_KIND_SERVICE, Bill::JOB_KIND_BOTH, Bill::JOB_KIND_PAINT, Bill::JOB_KIND_INSTALLATION])],
             'paint_mode' => ['nullable', Rule::in([Bill::PAINT_MODE_PANEL, Bill::PAINT_MODE_PACKAGE])],
             'tyre_size' => ['nullable', 'string', 'max:40'],
             'axle' => ['nullable', 'string', 'max:40'],
@@ -194,7 +194,7 @@ class BillController extends Controller
             'internal_notes' => ['nullable', 'string'],
             'additional_note_color' => ['nullable', Rule::in(['blue', 'red'])],
             'admission_date' => ['nullable', 'date'],
-            'job_kind' => ['nullable', Rule::in([Bill::JOB_KIND_REPAIR, Bill::JOB_KIND_SERVICE, Bill::JOB_KIND_BOTH, Bill::JOB_KIND_PAINT])],
+            'job_kind' => ['nullable', Rule::in([Bill::JOB_KIND_REPAIR, Bill::JOB_KIND_SERVICE, Bill::JOB_KIND_BOTH, Bill::JOB_KIND_PAINT, Bill::JOB_KIND_INSTALLATION])],
             'paint_mode' => ['nullable', Rule::in([Bill::PAINT_MODE_PANEL, Bill::PAINT_MODE_PACKAGE])],
             'service_place' => ['nullable', Rule::in(['workshop', 'on_site'])],
             ...$this->employeeIdsRules($request),
@@ -473,6 +473,7 @@ class BillController extends Controller
             'appliance_type' => ['sometimes', 'nullable', 'string', 'max:40'],
             'fault_description' => ['sometimes', 'nullable', 'string', 'max:255'],
             'service_place' => ['sometimes', 'nullable', Rule::in(['workshop', 'on_site'])],
+            'admission_date' => ['sometimes', 'required', 'date'],
             'odometer' => ['nullable', 'integer', 'min:0'],
             'mileage' => ['nullable', 'integer', 'min:0'],
             'next_service_mileage' => ['nullable', 'integer', 'min:0'],
@@ -501,9 +502,11 @@ class BillController extends Controller
             'notes', 'internal_notes', 'additional_note_color', 'hide_amounts',
             'driver_name', 'driver_phone', 'customer_id', 'customer_name', 'customer_phone', 'customer_address',
             'number_plate', 'chassis_number', 'make', 'model', 'year',
-            'appliance_type', 'fault_description', 'service_place',
+            'appliance_type', 'fault_description', 'service_place', 'admission_date',
         ])->isEmpty();
-        if ($bill->isClosed()) {
+        $dateOnly = array_key_exists('admission_date', $data)
+            && collect($data)->except(['admission_date'])->isEmpty();
+        if ($bill->isClosed() && ! $dateOnly) {
             abort(422, 'Closed bills cannot be edited.');
         }
         if (! $staffOnly) {
@@ -772,6 +775,7 @@ class BillController extends Controller
             abort(403, 'This job kind is not enabled for this account.');
         }
         $this->guardAcVehicleJob($type, $jobKind, $vehicleId);
+        $this->guardInstallationJob($type, $jobKind, $vehicleId);
         $paintMode = $jobKind === Bill::JOB_KIND_PAINT
             ? ($data['paint_mode'] ?? Bill::PAINT_MODE_PANEL)
             : null;
@@ -1110,6 +1114,24 @@ class BillController extends Controller
         throw ValidationException::withMessages([
             'job_kind' => ['Vehicle jobs are repairs only.'],
         ]);
+    }
+
+    private function guardInstallationJob(string $type, string $jobKind, ?int $vehicleId): void
+    {
+        if ($jobKind !== Bill::JOB_KIND_INSTALLATION) {
+            return;
+        }
+        if ($type !== BusinessTypes::AC_SERVICE) {
+            throw ValidationException::withMessages([
+                'job_kind' => ['Installation jobs are only for A/C repair shops.'],
+            ]);
+        }
+        $assetKind = $vehicleId ? Vehicle::query()->whereKey($vehicleId)->value('asset_kind') : null;
+        if ($assetKind !== 'appliance') {
+            throw ValidationException::withMessages([
+                'job_kind' => ['Installation is only for appliance jobs.'],
+            ]);
+        }
     }
 
     private function guardApplianceAdmit(Request $request, string $type, string $assetKind, ?string $applianceType): void
