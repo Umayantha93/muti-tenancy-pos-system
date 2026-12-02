@@ -124,6 +124,7 @@ class BalanceSheetController extends Controller
         $kind = match ($bill->job_kind) {
             Bill::JOB_KIND_REPAIR => 'Repair job',
             Bill::JOB_KIND_SERVICE => 'Service job',
+            Bill::JOB_KIND_INSTALLATION => 'Installation job',
             Bill::JOB_KIND_PARTS_SALE => 'Parts sale',
             default => null,
         };

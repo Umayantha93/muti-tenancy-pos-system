@@ -341,6 +341,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
 
         Route::get('/me', [MeController::class, 'show']);
         Route::put('/me', [MeController::class, 'update']);
+        Route::put('/me/password', [MeController::class, 'updatePassword']);
         Route::post('/me/active-branch', [BranchController::class, 'activate']);
         Route::get('/me/leaves', [MeController::class, 'leaves']);
         Route::post('/me/leaves', [MeController::class, 'applyLeave']);

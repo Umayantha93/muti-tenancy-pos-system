@@ -152,6 +152,48 @@ class AcServiceAdmitTest extends TestCase
         ])->assertStatus(422)->assertJsonPath('errors.service_addon_id.0', 'Home AC services are only for appliance service jobs.');
     }
 
+    public function test_ac_shop_can_admit_an_installation_and_change_the_job_date(): void
+    {
+        $garage = $this->owner(BusinessTypes::GARAGE, ['admit_vehicle', 'admit_repair', 'customers', 'billing']);
+        $owner = $this->owner(BusinessTypes::AC_SERVICE, [
+            'admit_vehicle', 'admit_repair', 'admit_service', 'admit_appliance', 'customers', 'billing',
+        ]);
+        Sanctum::actingAs($owner);
+
+        $job = $this->postJson('/api/bills', [
+            'number_plate' => 'SN-INST-1',
+            'asset_kind' => 'appliance',
+            'appliance_type' => 'split_ac',
+            'job_kind' => 'installation',
+            'service_place' => 'on_site',
+            'admission_date' => '2026-11-01',
+            'customer_name' => 'Ama',
+            'customer_phone' => '0773334455',
+        ])->assertCreated();
+        $this->assertSame('installation', $job->json('job_kind'));
+        $this->assertSame('2026-11-01', substr((string) $job->json('admission_date'), 0, 10));
+
+        $this->putJson('/api/bills/'.$job->json('id'), [
+            'admission_date' => '2026-10-15',
+        ])->assertOk()->assertJsonPath('admission_date', '2026-10-15');
+
+        $this->postJson('/api/bills', [
+            'number_plate' => 'CAB-INST',
+            'asset_kind' => 'vehicle',
+            'job_kind' => 'installation',
+            'customer_name' => 'Ama',
+            'customer_phone' => '0773334456',
+        ])->assertStatus(422)->assertJsonPath('errors.job_kind.0', 'Installation is only for appliance jobs.');
+
+        Sanctum::actingAs($garage);
+        $this->postJson('/api/bills', [
+            'number_plate' => 'CAB-9009',
+            'job_kind' => 'installation',
+            'customer_name' => 'Nimal',
+            'customer_phone' => '0771112233',
+        ])->assertForbidden();
+    }
+
     public function test_a_shop_can_add_an_appliance_type(): void
     {
         $owner = $this->owner(BusinessTypes::AC_SERVICE, [
