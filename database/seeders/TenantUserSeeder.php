@@ -132,6 +132,16 @@ class TenantUserSeeder extends Seeder
                 'plan_amount' => 15000,
             ],
             [
+                'business_name' => 'ClearView CCTV',
+                'business_type' => BusinessTypes::CCTV,
+                'owner_name' => 'CCTV Owner',
+                'owner_phone' => '0774103300',
+                'owner_email' => 'owner@cctv.lk',
+                'plan' => 'cctv-pro',
+                'payment_plan' => 'monthly',
+                'plan_amount' => 15000,
+            ],
+            [
                 'business_name' => 'Mr Paint',
                 'business_type' => BusinessTypes::PAINT,
                 'owner_name' => 'Paint Owner',

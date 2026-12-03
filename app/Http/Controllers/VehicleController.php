@@ -17,7 +17,11 @@ class VehicleController extends Controller
         return response()->json(Vehicle::with('customer')->withCount('bills')
             ->when($request->filled('asset_kind'), function ($query) use ($request) {
                 $kind = $request->string('asset_kind')->toString();
-                abort_unless(in_array($kind, ['vehicle', 'device', 'appliance'], true), 422, 'Unknown subject.');
+                abort_unless(in_array($kind, ['vehicle', 'device', 'appliance', 'site'], true), 422, 'Unknown subject.');
+                if ($kind === 'site') {
+                    $type = BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? ''));
+                    abort_unless($type === BusinessTypes::CCTV, 422, 'Site lookup is only for CCTV shops.');
+                }
                 $query->where('asset_kind', $kind);
             })
             ->when($request->filled('search'), fn ($query) => $query->where(fn ($nested) => $nested
@@ -57,8 +61,9 @@ class VehicleController extends Controller
             'make' => ['nullable', 'string', 'max:100'],
             'model' => ['nullable', 'string', 'max:100'],
             'year' => ['nullable', 'integer', 'between:1900,'.(now()->year + 1)],
-            'asset_kind' => ['nullable', Rule::in(['vehicle', 'device', 'appliance'])],
+            'asset_kind' => ['nullable', Rule::in(['vehicle', 'device', 'appliance', 'site'])],
             'appliance_type' => ['nullable', 'string', 'max:40'],
+            'site_type' => ['nullable', Rule::in(['home', 'commercial'])],
             'imei' => ['nullable', 'string', 'max:40'],
             'tyre_size' => ['nullable', 'string', 'max:40'],
             'axle' => ['nullable', 'string', 'max:40'],
@@ -84,6 +89,20 @@ class VehicleController extends Controller
             }
             if (! empty($data['appliance_type'])) {
                 ApplianceType::assertAllowed((int) $request->user()->tenant_id, $data['appliance_type']);
+            }
+        }
+
+        if (($data['asset_kind'] ?? null) === 'site') {
+            $type = BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? ''));
+            if ($type !== BusinessTypes::CCTV) {
+                throw ValidationException::withMessages([
+                    'asset_kind' => ['Site jobs are only for CCTV shops.'],
+                ]);
+            }
+            if (empty($data['site_type'])) {
+                throw ValidationException::withMessages([
+                    'site_type' => ['Choose home or commercial.'],
+                ]);
             }
         }
 

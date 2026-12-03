@@ -169,7 +169,7 @@ class BillSmsController extends Controller
     private function garageVehiclePlate(Bill $bill): ?string
     {
         $businessType = $bill->tenant?->business_type ?? BusinessTypes::GARAGE;
-        if (! BusinessTypes::usesVehicleJobs($businessType)) {
+        if (! BusinessTypes::usesVehicleJobs($businessType) && ! BusinessTypes::usesSiteJobs($businessType)) {
             return null;
         }
 

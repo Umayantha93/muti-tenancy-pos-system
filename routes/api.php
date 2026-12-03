@@ -141,7 +141,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
     Route::middleware('role:business_owner,staff')->middleware('block.secondary.writes')->group(function () {
         Route::get('/dashboard', DashboardController::class);
 
-        Route::middleware('feature:admit_vehicle')->group(function () {
+        Route::middleware('feature:admit_vehicle,admit_site')->group(function () {
             Route::apiResource('vehicles', VehicleController::class)->except('destroy');
         });
 
@@ -369,7 +369,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
 
         Route::middleware('role:business_owner')->group(function () {
             Route::delete('/customers/{customer}', [CustomerController::class, 'destroy'])->middleware('feature:customers,admit_vehicle,photo_bookings,retail_pos,cottage_stays');
-            Route::delete('/vehicles/{vehicle}', [VehicleController::class, 'destroy'])->middleware('feature:admit_vehicle');
+            Route::delete('/vehicles/{vehicle}', [VehicleController::class, 'destroy'])->middleware('feature:admit_vehicle,admit_site');
         });
 
         Route::get('/employees/options', [EmployeeController::class, 'options'])
