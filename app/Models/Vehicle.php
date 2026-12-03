@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['customer_id', 'asset_kind', 'appliance_type', 'number_plate', 'chassis_number', 'imei', 'tyre_size', 'axle', 'fault_description', 'make', 'model', 'year'])]
+#[Fillable(['customer_id', 'asset_kind', 'appliance_type', 'site_type', 'number_plate', 'chassis_number', 'imei', 'tyre_size', 'axle', 'fault_description', 'make', 'model', 'year'])]
 class Vehicle extends Model
 {
     use BelongsToTenant;
