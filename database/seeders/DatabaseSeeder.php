@@ -18,6 +18,7 @@ class DatabaseSeeder extends Seeder
             MyDearShopDemoSeeder::class,
             PaintShopDemoSeeder::class,
             AcServiceDemoSeeder::class,
+            CctvDemoSeeder::class,
             ClothingDemoSeeder::class,
         ]);
     }

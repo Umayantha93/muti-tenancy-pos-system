@@ -19,6 +19,7 @@ class LaborCategory extends Model
         $catalogKey = match ($businessType) {
             BusinessTypes::PAINT => 'paint',
             BusinessTypes::AC_SERVICE => 'ac',
+            BusinessTypes::CCTV => 'cctv',
             default => 'garage',
         };
         if (static::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('catalog', $catalogKey)->exists()) {
@@ -29,6 +30,7 @@ class LaborCategory extends Model
         $catalog = match ($catalogKey) {
             'paint' => LaborCatalogDefaults::paintCatalog(),
             'ac' => LaborCatalogDefaults::acCatalog(),
+            'cctv' => LaborCatalogDefaults::cctvCatalog(),
             default => LaborCatalogDefaults::catalog(),
         };
 

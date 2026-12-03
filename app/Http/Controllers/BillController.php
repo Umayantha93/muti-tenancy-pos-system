@@ -86,7 +86,7 @@ class BillController extends Controller
     {
         $type = BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? BusinessTypes::GARAGE));
 
-        if (! BusinessTypes::usesVehicleJobs($type)) {
+        if (! BusinessTypes::usesVehicleJobs($type) && ! BusinessTypes::usesSiteJobs($type)) {
             return $this->storeGeneric($request, $type);
         }
 
@@ -114,11 +114,17 @@ class BillController extends Controller
             'axle' => ['nullable', 'string', 'max:40'],
             'imei' => ['nullable', 'string', 'max:40'],
             'fault_description' => ['nullable', 'string', 'max:255'],
-            'asset_kind' => ['nullable', Rule::in(['vehicle', 'device', 'appliance'])],
+            'asset_kind' => ['nullable', Rule::in(['vehicle', 'device', 'appliance', 'site'])],
             'appliance_type' => ['nullable', 'string', 'max:40'],
+            'site_type' => ['nullable', Rule::in(['home', 'commercial'])],
             'service_place' => ['nullable', Rule::in(['workshop', 'on_site'])],
             ...$this->employeeIdsRules($request),
         ]);
+        if ($type === BusinessTypes::CCTV) {
+            $data['asset_kind'] = 'site';
+            $data['service_place'] = 'on_site';
+        }
+        $this->guardSiteAdmit($request, $type, $data['asset_kind'] ?? 'vehicle', $data['site_type'] ?? null, $data);
         $this->guardApplianceAdmit($request, $type, $data['asset_kind'] ?? 'vehicle', $data['appliance_type'] ?? null);
         if (($data['asset_kind'] ?? 'vehicle') === 'appliance' && empty($data['service_place'])) {
             $data['service_place'] = 'workshop';
@@ -143,6 +149,7 @@ class BillController extends Controller
                 'year' => $data['year'] ?? null,
                 'asset_kind' => $assetKind,
                 'appliance_type' => $assetKind === 'appliance' ? ($data['appliance_type'] ?? null) : null,
+                'site_type' => $assetKind === 'site' ? ($data['site_type'] ?? null) : null,
                 'imei' => $data['imei'] ?? null,
                 'tyre_size' => $data['tyre_size'] ?? null,
                 'axle' => $data['axle'] ?? null,
@@ -206,6 +213,10 @@ class BillController extends Controller
             if (empty($data['service_place'])) {
                 $data['service_place'] = 'workshop';
             }
+        }
+        if ($vehicle->asset_kind === 'site') {
+            $this->guardSiteAdmit($request, $this->jobType($request), 'site', $vehicle->site_type);
+            $data['service_place'] = 'on_site';
         }
         if (! empty($data['job_kind']) && ! BusinessTypes::jobKindAllowed($request->user(), $data['job_kind'])) {
             abort(403, 'This job kind is not enabled for this account.');
@@ -471,6 +482,7 @@ class BillController extends Controller
             'model' => ['sometimes', 'nullable', 'string', 'max:100'],
             'year' => ['sometimes', 'nullable', 'integer', 'between:1900,'.(now()->year + 1)],
             'appliance_type' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'site_type' => ['sometimes', 'nullable', Rule::in(['home', 'commercial'])],
             'fault_description' => ['sometimes', 'nullable', 'string', 'max:255'],
             'service_place' => ['sometimes', 'nullable', Rule::in(['workshop', 'on_site'])],
             'admission_date' => ['sometimes', 'required', 'date'],
@@ -502,7 +514,7 @@ class BillController extends Controller
             'notes', 'internal_notes', 'additional_note_color', 'hide_amounts',
             'driver_name', 'driver_phone', 'customer_id', 'customer_name', 'customer_phone', 'customer_address',
             'number_plate', 'chassis_number', 'make', 'model', 'year',
-            'appliance_type', 'fault_description', 'service_place', 'admission_date',
+            'appliance_type', 'site_type', 'fault_description', 'service_place', 'admission_date',
         ])->isEmpty();
         $dateOnly = array_key_exists('admission_date', $data)
             && collect($data)->except(['admission_date'])->isEmpty();
@@ -527,7 +539,7 @@ class BillController extends Controller
         if (collect(['customer_id', 'customer_name', 'customer_phone', 'customer_address'])->contains(fn (string $key) => array_key_exists($key, $data))) {
             $this->correctCustomer($bill, $data);
         }
-        $hasVehicleIdentity = collect(['chassis_number', 'make', 'model', 'year', 'appliance_type', 'fault_description'])
+        $hasVehicleIdentity = collect(['chassis_number', 'make', 'model', 'year', 'appliance_type', 'site_type', 'fault_description'])
             ->contains(fn (string $key) => array_key_exists($key, $data));
         if ($hasVehicleIdentity) {
             $this->correctVehicleIdentity($bill, $data);
@@ -541,6 +553,7 @@ class BillController extends Controller
             $data['model'],
             $data['year'],
             $data['appliance_type'],
+            $data['site_type'],
             $data['fault_description'],
             $data['customer_id'],
             $data['customer_name'],
@@ -823,7 +836,11 @@ class BillController extends Controller
     {
         abort_unless($bill->vehicle, 422, 'This job has no vehicle number to change.');
         $plate = strtoupper(trim($numberPlate));
-        abort_if($plate === '', 422, $bill->vehicle->asset_kind === 'appliance' ? 'Enter the serial.' : 'Enter the vehicle number.');
+        abort_if($plate === '', 422, match ($bill->vehicle->asset_kind) {
+            'appliance' => 'Enter the serial.',
+            'site' => 'Enter the site name.',
+            default => 'Enter the vehicle number.',
+        });
         if (strcasecmp((string) $bill->vehicle->number_plate, $plate) === 0) {
             return;
         }
@@ -854,7 +871,11 @@ class BillController extends Controller
 
         if (array_key_exists('number_plate', $data)) {
             $plate = strtoupper(trim((string) $data['number_plate']));
-            abort_if($plate === '', 422, $vehicle->asset_kind === 'appliance' ? 'Enter the serial.' : 'Enter the vehicle number.');
+            abort_if($plate === '', 422, match ($vehicle->asset_kind) {
+                'appliance' => 'Enter the serial.',
+                'site' => 'Enter the site name.',
+                default => 'Enter the vehicle number.',
+            });
             $updates['number_plate'] = $plate;
         }
         if (array_key_exists('chassis_number', $data)) {
@@ -891,6 +912,12 @@ class BillController extends Controller
                 ApplianceType::assertAllowed((int) $bill->tenant_id, $applianceType);
             }
             $updates['appliance_type'] = $applianceType;
+        }
+        if (array_key_exists('site_type', $data) && $vehicle->asset_kind === 'site') {
+            if (! in_array($data['site_type'], ['home', 'commercial'], true)) {
+                abort(422, 'Choose home or commercial.');
+            }
+            $updates['site_type'] = $data['site_type'];
         }
         if (array_key_exists('fault_description', $data)) {
             $updates['fault_description'] = $this->nullableText($data['fault_description']);
@@ -1121,16 +1148,60 @@ class BillController extends Controller
         if ($jobKind !== Bill::JOB_KIND_INSTALLATION) {
             return;
         }
+        $assetKind = $vehicleId ? Vehicle::query()->whereKey($vehicleId)->value('asset_kind') : null;
+        if ($type === BusinessTypes::CCTV) {
+            if ($assetKind !== 'site') {
+                throw ValidationException::withMessages([
+                    'job_kind' => ['Installation is only for site jobs.'],
+                ]);
+            }
+
+            return;
+        }
         if ($type !== BusinessTypes::AC_SERVICE) {
             throw ValidationException::withMessages([
                 'job_kind' => ['Installation jobs are only for A/C repair shops.'],
             ]);
         }
-        $assetKind = $vehicleId ? Vehicle::query()->whereKey($vehicleId)->value('asset_kind') : null;
         if ($assetKind !== 'appliance') {
             throw ValidationException::withMessages([
                 'job_kind' => ['Installation is only for appliance jobs.'],
             ]);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $intake
+     */
+    private function guardSiteAdmit(Request $request, string $type, string $assetKind, ?string $siteType, ?array $intake = null): void
+    {
+        if ($assetKind !== 'site' && $type !== BusinessTypes::CCTV) {
+            return;
+        }
+        if ($type !== BusinessTypes::CCTV || $assetKind !== 'site') {
+            throw ValidationException::withMessages([
+                'asset_kind' => ['Site jobs are only for CCTV shops.'],
+            ]);
+        }
+        abort_unless($request->user()->canAccessFeature('admit_site'), 403, 'Site jobs are not enabled for this account.');
+        if (! in_array($siteType, ['home', 'commercial'], true)) {
+            throw ValidationException::withMessages([
+                'site_type' => ['Choose home or commercial.'],
+            ]);
+        }
+        if ($intake === null) {
+            return;
+        }
+        $required = [
+            'customer_name' => 'Enter the customer name.',
+            'customer_phone' => 'Enter the phone number.',
+            'customer_address' => 'Enter the site address.',
+            'number_plate' => 'Enter a short site name.',
+        ];
+        foreach ($required as $key => $message) {
+            if (trim((string) ($intake[$key] ?? '')) === '') {
+                throw ValidationException::withMessages([$key => [$message]]);
+            }
         }
     }
 

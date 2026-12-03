@@ -319,6 +319,31 @@ class LaborCatalogDefaults
         ];
     }
 
+    public static function cctvCatalog(): array
+    {
+        return [
+            [
+                'name' => 'Installation',
+                'items' => [
+                    ['name' => 'Camera install', 'hours' => 1.0],
+                    ['name' => 'DVR / NVR setup', 'hours' => 1.5],
+                    ['name' => 'Cable run', 'hours' => 1.0],
+                    ['name' => 'Monitor and remote setup', 'hours' => 0.75],
+                ],
+            ],
+            [
+                'name' => 'Repair',
+                'items' => [
+                    ['name' => 'Site visit', 'hours' => 1.0],
+                    ['name' => 'Camera replacement', 'hours' => 1.0],
+                    ['name' => 'Power supply replacement', 'hours' => 0.75],
+                    ['name' => 'Hard disk replacement', 'hours' => 0.75],
+                    ['name' => 'No-image diagnosis', 'hours' => 1.0],
+                ],
+            ],
+        ];
+    }
+
     public static function paintCatalog(): array
     {
         return [

@@ -18,6 +18,8 @@ class BusinessTypes
 
     public const AC_SERVICE = 'ac_service';
 
+    public const CCTV = 'cctv';
+
     public const PAINT = 'paint';
 
     public const PHOTOGRAPHY = 'photography';
@@ -38,7 +40,7 @@ class BusinessTypes
     public static function all(): array
     {
         return [
-            self::GARAGE, self::TYRE, self::DEVICE_REPAIR, self::AC_SERVICE, self::PAINT,
+            self::GARAGE, self::TYRE, self::DEVICE_REPAIR, self::AC_SERVICE, self::CCTV, self::PAINT,
             self::PHOTOGRAPHY, self::CLOTHING, self::SALON, self::COTTAGE,
             self::STORE, self::MOBILE_SHOP,
         ];
@@ -80,6 +82,11 @@ class BusinessTypes
             self::COTTAGE => array_merge(['cottage_rooms', 'cottage_stays'], $shared),
             self::STORE => $storeFamily,
             self::MOBILE_SHOP => $storeFamily,
+            self::CCTV => array_merge([
+                'admit_site', 'parts_inventory', 'inventory_edit', 'suppliers', 'warranties',
+                'job_bookings', 'job_photos', 'job_videos', 'job_commissions', 'show_bill_technicians',
+                'serial_inventory',
+            ], $inventoryExtras, $shared),
         ];
     }
 
@@ -116,6 +123,11 @@ class BusinessTypes
                 ...$inventoryExtras, 'cash_up', ...$whatsapp,
             ],
             self::CLOTHING => ['customer_display', 'cash_up', 'line_discounts', 'line_vat', ...$whatsapp],
+            self::CCTV => [
+                'job_photos', 'job_videos', 'job_commissions', 'show_bill_technicians',
+                'line_discounts', 'line_vat', 'job_bookings', 'serial_inventory',
+                ...$inventoryExtras, 'cash_up', ...$whatsapp,
+            ],
             default => ['cash_up', 'line_discounts', 'line_vat', ...$whatsapp],
         };
     }
@@ -183,6 +195,7 @@ class BusinessTypes
             'salon-pro',
             'repair-pro',
             'ac-pro',
+            'cctv-pro',
             'mobile-pro',
             'Growth',
             'Trial',
@@ -209,6 +222,7 @@ class BusinessTypes
             self::SALON => 'salon-pro',
             self::DEVICE_REPAIR => 'repair-pro',
             self::AC_SERVICE => 'ac-pro',
+            self::CCTV => 'cctv-pro',
             self::PAINT => 'paint-pro',
             default => 'garage-pro',
         };
@@ -269,6 +283,11 @@ class BusinessTypes
                 ['value' => 'part', 'label' => 'Inventory', 'kind' => 'stock'],
                 ['value' => 'discount', 'label' => 'Discount', 'kind' => 'discount'],
             ],
+            self::CCTV => [
+                ['value' => 'labor', 'label' => 'Labor', 'kind' => 'charge', 'allow_qty' => true],
+                ['value' => 'part', 'label' => 'Inventory', 'kind' => 'stock'],
+                ['value' => 'discount', 'label' => 'Discount', 'kind' => 'discount'],
+            ],
             self::PAINT => [
                 ['value' => 'labor', 'label' => 'Labor', 'kind' => 'charge', 'allow_qty' => true],
                 ['value' => 'part', 'label' => 'Color / material', 'kind' => 'stock'],
@@ -309,7 +328,7 @@ class BusinessTypes
     public static function allowedBillItemTypes(string $businessType): array
     {
         $values = collect(self::billItemTypes($businessType))->pluck('value')->all();
-        if (self::usesVehicleJobs($businessType) || self::usesStoreCounter($businessType)) {
+        if (self::usesVehicleJobs($businessType) || self::usesStoreCounter($businessType) || self::usesSiteJobs($businessType)) {
             $values[] = 'customer_part';
         }
         if (self::usesVehicleJobs($businessType)) {
@@ -327,7 +346,12 @@ class BusinessTypes
 
     public static function usesLaborCatalog(string $type): bool
     {
-        return in_array($type, [self::GARAGE, self::PAINT, self::AC_SERVICE], true);
+        return in_array($type, [self::GARAGE, self::PAINT, self::AC_SERVICE, self::CCTV], true);
+    }
+
+    public static function usesSiteJobs(string $type): bool
+    {
+        return $type === self::CCTV;
     }
 
     public static function usesServiceAddonWorkspace(string $type): bool
@@ -627,6 +651,9 @@ class BusinessTypes
         if ($type === self::AC_SERVICE) {
             return 'ac';
         }
+        if ($type === self::CCTV) {
+            return 'cctv';
+        }
         if ($requested === 'paint') {
             abort_unless($user->canAccessFeature('admit_paint'), 403, 'Paint jobs are not enabled for this account.');
 
@@ -649,7 +676,11 @@ class BusinessTypes
         if ($kind === Bill::JOB_KIND_INSTALLATION) {
             $type = self::normalizeLegacy((string) ($user->tenant?->business_type ?? self::GARAGE));
 
-            return $type === self::AC_SERVICE;
+            return in_array($type, [self::AC_SERVICE, self::CCTV], true);
+        }
+        $type = self::normalizeLegacy((string) ($user->tenant?->business_type ?? self::GARAGE));
+        if ($type === self::CCTV) {
+            return $kind === Bill::JOB_KIND_REPAIR;
         }
         if ($kind === Bill::JOB_KIND_BOTH) {
             $type = self::normalizeLegacy((string) ($user->tenant?->business_type ?? self::GARAGE));
@@ -677,6 +708,9 @@ class BusinessTypes
     {
         if (self::usesStoreCounter($type)) {
             return Bill::JOB_KIND_PARTS_SALE;
+        }
+        if ($type === self::CCTV) {
+            return Bill::JOB_KIND_INSTALLATION;
         }
         $allowed = self::allowedJobKinds($user);
         if (count($allowed) === 1) {
