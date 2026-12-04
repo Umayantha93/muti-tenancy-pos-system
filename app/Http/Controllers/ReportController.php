@@ -38,7 +38,7 @@ class ReportController extends Controller
             ->groupBy(fn (Bill $bill) => $bill->admission_date?->format('Y-m-d'))
             ->map(fn ($group, $day) => [
                 'date' => $day,
-                'billed' => round($group->sum(fn (Bill $bill) => (float) $bill->subtotal), 2),
+                'billed' => round($group->sum(fn (Bill $bill) => $this->billedAmount($bill)), 2),
                 'paid' => round($group->sum(fn (Bill $bill) => (float) $bill->amount_paid), 2),
             ])
             ->values();
@@ -102,12 +102,12 @@ class ReportController extends Controller
                 ->whereBetween('admission_date', [$from->toDateString(), $to->toDateString()])
                 ->orderByDesc('admission_date')
                 ->orderByDesc('id')
-                ->get(['id', 'bill_number', 'customer_id', 'vehicle_id', 'admission_date', 'status', 'job_kind', 'subtotal', 'amount_paid', 'balance_due']);
+                ->get(['id', 'bill_number', 'customer_id', 'vehicle_id', 'admission_date', 'status', 'job_kind', 'subtotal', 'amount_paid', 'balance_due', 'is_comeback']);
 
             $employeeJobs = [
                 'employee' => $employee ? $employee->only(['id', 'name', 'position']) : null,
                 'count' => $jobs->count(),
-                'billed' => round($jobs->sum(fn (Bill $bill) => (float) $bill->subtotal), 2),
+                'billed' => round($jobs->sum(fn (Bill $bill) => $this->billedAmount($bill)), 2),
                 'jobs' => $jobs,
             ];
         }
@@ -116,7 +116,7 @@ class ReportController extends Controller
             'from' => $from->toDateString(),
             'to' => $to->toDateString(),
             'sales' => [
-                'billed' => round($bills->sum(fn (Bill $bill) => (float) $bill->subtotal), 2),
+                'billed' => round($bills->sum(fn (Bill $bill) => $this->billedAmount($bill)), 2),
                 'paid' => round($bills->sum(fn (Bill $bill) => (float) $bill->amount_paid), 2),
                 'outstanding' => round($owing->sum(fn (Bill $bill) => (float) $bill->balance_due), 2),
                 'count' => $bills->count(),
@@ -141,5 +141,10 @@ class ReportController extends Controller
             'employees' => $employees,
             'employee_jobs' => $employeeJobs,
         ]);
+    }
+
+    private function billedAmount(Bill $bill): float
+    {
+        return $bill->is_comeback ? 0.0 : (float) $bill->subtotal;
     }
 }

@@ -30,7 +30,7 @@ class BillProfitAnalyzer
     public function summarize(Bill $bill): array
     {
         $figures = $this->lineFigures($bill);
-        $revenue = $bill->is_free ? 0.0 : max(0.0, round((float) $bill->subtotal - $figures['discounts'] - $figures['refunded_revenue'], 2));
+        $revenue = $bill->customerChargeWaived() ? 0.0 : max(0.0, round((float) $bill->subtotal - $figures['discounts'] - $figures['refunded_revenue'], 2));
         $cogs = round($figures['cogs'], 2);
         $profit = round($revenue - $cogs, 2);
         $activity = $this->allocateActivity($this->activityFromLines($figures['lines']), $revenue, $cogs);
@@ -139,7 +139,7 @@ class BillProfitAnalyzer
                 $discounts += (float) $item->line_total;
                 continue;
             }
-            $revenue = $bill->is_free || $item->is_free ? 0.0 : (float) $item->line_total;
+            $revenue = $bill->customerChargeWaived() || $item->is_free ? 0.0 : (float) $item->line_total;
             $cogs = in_array($item->type, ['part', 'product'], true)
                 ? (float) ($item->purchase_unit_cost ?? $item->part?->cost_price ?? 0) * (float) $item->quantity
                 : 0.0;
@@ -249,7 +249,7 @@ class BillProfitAnalyzer
             $restockQty = (float) ($itemRefund['restock_qty'] ?? 0);
             $refundedQty = (float) ($itemRefund['qty'] ?? 0);
             $lineCogs = round($unitCost * max(0.0, $quantity - $restockQty), 2);
-            $free = (bool) $bill->is_free || (bool) $item->is_free;
+            $free = $bill->customerChargeWaived() || (bool) $item->is_free;
             $lineRevenue = ($free || $isDiscount) ? 0.0 : max(0.0, round((float) $item->line_total - $lineRefundRevenue, 2));
             if ($isDiscount && ! $free) {
                 $discounts += (float) $item->line_total;
