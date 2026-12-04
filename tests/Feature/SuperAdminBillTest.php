@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Bill;
+use App\Models\BillItem;
 use App\Models\Feature;
 use App\Models\Part;
 use App\Models\Tenant;
@@ -68,6 +69,41 @@ class SuperAdminBillTest extends TestCase
 
         $this->assertNull(Bill::find($billId));
         $this->assertSame(10, $part->fresh()->stock_qty);
+    }
+
+    public function test_super_admin_can_update_a_service_line_on_an_owe_in_bill(): void
+    {
+        [$tenant, $owner, $admin] = $this->garageTenantWithAdmin();
+        Sanctum::actingAs($owner);
+
+        $billId = $this->postJson('/api/bills', [
+            'customer_name' => 'Nimal Perera',
+            'customer_phone' => '0771234567',
+            'number_plate' => 'CAB-1234',
+        ])->assertCreated()->json('id');
+
+        Sanctum::actingAs($admin);
+        $created = $this->postJson("/api/super-admin/tenants/{$tenant->id}/bills/{$billId}/items", [
+            'type' => 'service_addon',
+            'description' => 'GREASE POINT',
+            'quantity' => 27,
+            'unit_price' => 200,
+        ])->assertCreated();
+
+        $itemId = collect($created->json('items'))->firstWhere('description', 'GREASE POINT')['id'];
+        Bill::findOrFail($billId)->update(['status' => 'owe_in']);
+
+        $this->putJson("/api/super-admin/tenants/{$tenant->id}/bills/{$billId}/items/{$itemId}", [
+            'description' => 'GREASE POINT',
+            'quantity' => 20,
+            'unit_price' => 200,
+        ])->assertOk()
+            ->assertJsonPath('status', 'owe_in');
+
+        $item = BillItem::findOrFail($itemId);
+        $this->assertEquals(20, (float) $item->quantity);
+        $this->assertEquals(4000, (float) $item->line_total);
+        $this->assertEquals(4000, (float) Bill::findOrFail($billId)->subtotal);
     }
 
     public function test_super_admin_can_page_and_filter_tenant_bills_by_date(): void

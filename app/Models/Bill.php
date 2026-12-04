@@ -43,6 +43,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
     'progress_step',
     'hide_amounts',
     'is_free',
+    'is_comeback',
     'free_reason',
     'owe_in_due_date',
     'closed_at',
@@ -117,6 +118,7 @@ class Bill extends Model
             'warranty_until' => 'date:Y-m-d',
             'hide_amounts' => 'boolean',
             'is_free' => 'boolean',
+            'is_comeback' => 'boolean',
             'subtotal' => 'decimal:2',
             'vat_rate' => 'decimal:2',
             'sscl_rate' => 'decimal:2',
@@ -128,6 +130,15 @@ class Bill extends Model
             'balance_due' => 'decimal:2',
             'customer_balance' => 'decimal:2',
         ];
+    }
+
+    /**
+     * The customer is not charged. Free service is goodwill. Comeback is a return
+     * repair the shop pays for, so its parts cost is an expense rather than profit.
+     */
+    public function customerChargeWaived(): bool
+    {
+        return (bool) $this->is_free || (bool) $this->is_comeback;
     }
 
     public static function normalizeShareToken(?string $token): string

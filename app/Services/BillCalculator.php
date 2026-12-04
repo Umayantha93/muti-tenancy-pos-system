@@ -22,11 +22,11 @@ class BillCalculator
         $taxable = max(0, $charges - $discounts);
         $vatRate = (float) ($bill->vat_rate ?? 0);
         $ssclRate = (float) ($bill->sscl_rate ?? 0);
-        $free = (bool) $bill->is_free;
-        $lineVat = $free ? 0.0 : round((float) $bill->items()->get()->sum(fn (BillItem $item) => $item->vatTaken()), 2);
-        $vatAmount = $free ? 0.0 : round($taxable * ($vatRate / 100), 2) + $lineVat;
-        $ssclAmount = $free ? 0.0 : round($taxable * ($ssclRate / 100), 2);
-        $netBill = $free ? 0.0 : $taxable + $vatAmount + $ssclAmount;
+        $waived = $bill->customerChargeWaived();
+        $lineVat = $waived ? 0.0 : round((float) $bill->items()->get()->sum(fn (BillItem $item) => $item->vatTaken()), 2);
+        $vatAmount = $waived ? 0.0 : round($taxable * ($vatRate / 100), 2) + $lineVat;
+        $ssclAmount = $waived ? 0.0 : round($taxable * ($ssclRate / 100), 2);
+        $netBill = $waived ? 0.0 : $taxable + $vatAmount + $ssclAmount;
         $balanceDue = max(0, $netBill - $amountPaid);
         $customerBalance = max(0, $amountPaid - $netBill);
 
