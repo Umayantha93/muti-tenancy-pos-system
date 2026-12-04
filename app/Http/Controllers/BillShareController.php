@@ -49,6 +49,7 @@ class BillShareController extends Controller
             'admission_date' => $bill->admission_date?->format('Y-m-d'),
             'status' => $bill->status,
             'is_free' => (bool) $bill->is_free,
+            'is_comeback' => (bool) $bill->is_comeback,
             'free_reason' => $bill->is_free ? $bill->free_reason : null,
             'hide_amounts' => $repairNote,
             'subtotal' => $repairNote ? null : $bill->subtotal,

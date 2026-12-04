@@ -624,18 +624,24 @@ class BalanceSheetController extends Controller
             ->get()
             ->each(function (Bill $bill) use ($rows, $analyzer) {
                 $summary = $analyzer->summarize($bill);
+                $comeback = (bool) $bill->is_comeback;
                 $rows->push([
                     'date' => $bill->closed_at?->toDateString(),
                     'sort_at' => $bill->closed_at?->format('Y-m-d H:i:s') ?? '',
-                    'description' => sprintf(
-                        'Bill closed · revenue %s · COGS %s · profit %s',
-                        number_format($summary['revenue'], 2, '.', ''),
-                        number_format($summary['cogs'], 2, '.', ''),
-                        number_format($summary['profit'], 2, '.', '')
-                    ),
+                    'description' => $comeback
+                        ? sprintf(
+                            'Comeback repair · parts cost %s · shop expense, not profit',
+                            number_format($summary['cogs'], 2, '.', '')
+                        )
+                        : sprintf(
+                            'Bill closed · revenue %s · COGS %s · profit %s',
+                            number_format($summary['revenue'], 2, '.', ''),
+                            number_format($summary['cogs'], 2, '.', ''),
+                            number_format($summary['profit'], 2, '.', '')
+                        ),
                     'reference' => $bill->bill_number,
                     ...$this->billContext($bill),
-                    'category' => $summary['billing_type'] === 'credit' ? 'Credit bill' : 'Bill profit',
+                    'category' => $comeback ? 'Comeback repair' : ($summary['billing_type'] === 'credit' ? 'Credit bill' : 'Bill profit'),
                     'type' => 'bill',
                     'debit' => 0.0,
                     'credit' => 0.0,

@@ -302,9 +302,7 @@ class SuperAdminBillController extends Controller
 
             $item->update([
                 'description' => $data['description'] ?? $item->description,
-                'quantity' => $quantity,
-                'unit_price' => $unitPrice,
-                'line_total' => round($unitPrice * $quantity, 2),
+                ...$this->pricedLine($item, $quantity, $unitPrice),
             ]);
             $calculator->recalculate($bill);
         });
@@ -398,6 +396,39 @@ class SuperAdminBillController extends Controller
             ->get(['id', 'name', 'price', 'stock_qty', 'sku', 'brand']);
 
         return $this->moneyJson($parts);
+    }
+
+    /**
+     * @return array{quantity: float, unit_price: float, line_vat: float, line_discount: float, line_total: float}
+     */
+    private function pricedLine(BillItem $item, float $quantity, float $unitPrice): array
+    {
+        $gross = round($unitPrice * $quantity, 2);
+        $percent = (float) ($item->discount_percent ?? 0);
+        if ($percent > 0) {
+            $gross = round($gross * (1 - ($percent / 100)), 2);
+        }
+        $vat = round(max(0, (float) ($item->line_vat ?? 0)), 2);
+        if ($vat - $gross > 0.009) {
+            throw ValidationException::withMessages([
+                'quantity' => ['VAT on this line is more than the new amount. Lower the VAT first.'],
+            ]);
+        }
+        $net = round($gross - $vat, 2);
+        $discount = round(max(0, (float) ($item->line_discount ?? 0)), 2);
+        if ($discount - $net > 0.009) {
+            throw ValidationException::withMessages([
+                'quantity' => ['The discount on this line is more than the new amount. Lower the discount first.'],
+            ]);
+        }
+
+        return [
+            'quantity' => $quantity,
+            'unit_price' => $unitPrice,
+            'line_vat' => $vat,
+            'line_discount' => $discount,
+            'line_total' => round($net - $discount, 2),
+        ];
     }
 
     private function assertBillTenant(Tenant $tenant, Bill $bill): void

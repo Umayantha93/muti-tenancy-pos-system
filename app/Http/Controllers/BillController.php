@@ -689,6 +689,35 @@ class BillController extends Controller
         ]));
     }
 
+    public function markComeback(Request $request, Bill $bill): JsonResponse
+    {
+        abort_unless($request->user()->canAccessFeature('comeback_repair'), 403, 'Comeback repair is not enabled for this account.');
+
+        $data = $request->validate([
+            'is_comeback' => ['required', 'boolean'],
+        ]);
+
+        abort_if($bill->isClosed(), 422, 'A closed job stays marked as it was closed.');
+        abort_if($bill->isOweIn(), 422, 'Clear the owe-in before marking this as a comeback repair.');
+        abort_if((float) $bill->amount_paid > 0, 422, 'Remove the payment before changing comeback repair.');
+
+        $bill->update([
+            'is_comeback' => $data['is_comeback'],
+            'updated_by' => $request->user()->id,
+        ]);
+        app(BillCalculator::class)->recalculate($bill);
+
+        return $this->moneyJson($bill->fresh()->load([
+            'customer',
+            'vehicle',
+            'items.part',
+            'items.employee:id,name',
+            'payments.receiver',
+            'creator',
+            'employees:id,name,position,commission_percent',
+        ]));
+    }
+
     public function oweIn(Request $request, Bill $bill): JsonResponse
     {
         abort_if($bill->isClosed(), 422, 'Closed bills cannot be marked owe in.');
@@ -1234,7 +1263,7 @@ class BillController extends Controller
         if ((float) $bill->balance_due > 0.009) {
             return false;
         }
-        if ($bill->is_free || (float) $bill->amount_paid > 0) {
+        if ($bill->customerChargeWaived() || (float) $bill->amount_paid > 0) {
             return true;
         }
 

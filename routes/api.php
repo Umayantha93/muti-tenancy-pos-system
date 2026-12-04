@@ -48,6 +48,7 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RetailSaleController;
 use App\Http\Controllers\ServiceAddonController;
+use App\Http\Controllers\SoldInventoryReportController;
 use App\Http\Controllers\ServiceOpsReportController;
 use App\Http\Controllers\ServiceReminderController;
 use App\Http\Controllers\ServiceVehicleClassController;
@@ -165,6 +166,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
             Route::post('/bills/quick', [BillController::class, 'storeQuick']);
             Route::post('/bills/{bill}/close', [BillController::class, 'close']);
             Route::put('/bills/{bill}/free', [BillController::class, 'markFree'])->middleware('feature:free_service');
+            Route::put('/bills/{bill}/comeback', [BillController::class, 'markComeback'])->middleware('feature:comeback_repair');
             Route::post('/bills/{bill}/owe-in', [BillController::class, 'oweIn']);
             Route::post('/bills/{bill}/move-branch', [BillController::class, 'moveBranch']);
             Route::put('/bills/{bill}/employees', [BillController::class, 'syncEmployees']);
@@ -406,6 +408,10 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
         });
         Route::middleware('feature:service_ops_report')->group(function () {
             Route::get('/reports/service-ops', [ServiceOpsReportController::class, 'show']);
+        });
+        Route::middleware('feature:sold_inventory_report')->group(function () {
+            Route::get('/reports/sold-inventory', [SoldInventoryReportController::class, 'show']);
+            Route::get('/reports/sold-inventory/export', [SoldInventoryReportController::class, 'export']);
         });
         Route::middleware(['role:business_owner', 'feature:station_consumables'])->group(function () {
             Route::get('/station-consumables', [StationConsumableController::class, 'index']);
