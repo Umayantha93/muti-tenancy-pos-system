@@ -396,6 +396,9 @@ class BillItemController extends Controller
         if ($type === BusinessTypes::AC_SERVICE) {
             return 'ac';
         }
+        if ($type === BusinessTypes::CCTV) {
+            return 'cctv';
+        }
 
         return 'garage';
     }

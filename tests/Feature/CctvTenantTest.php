@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Feature;
+use App\Models\LaborCategory;
 use App\Models\LaborItem;
 use App\Models\Tenant;
 use App\Models\User;
@@ -99,6 +100,37 @@ class CctvTenantTest extends TestCase
         $this->postJson('/api/bills/instant', [
             'customer_name' => 'Walk-in',
         ])->assertCreated()->assertJsonPath('job_kind', 'parts_sale');
+    }
+
+    public function test_installation_and_repair_jobs_can_add_cctv_labor(): void
+    {
+        $owner = $this->owner(BusinessTypes::CCTV, [
+            'admit_site', 'customers', 'billing',
+        ]);
+        LaborCategory::seedDefaultsFor((int) $owner->tenant_id, BusinessTypes::CCTV);
+        $install = LaborItem::query()->where('tenant_id', $owner->tenant_id)->where('name', 'Camera install')->firstOrFail();
+        $repair = LaborItem::query()->where('tenant_id', $owner->tenant_id)->where('name', 'Site visit')->firstOrFail();
+        Sanctum::actingAs($owner);
+
+        foreach ([
+            ['installation', 'HOME-LABOR', $install->id, 'Camera install'],
+            ['repair', 'SHOP-LABOR', $repair->id, 'Site visit'],
+        ] as [$kind, $plate, $laborId, $name]) {
+            $bill = $this->postJson('/api/bills', [
+                'customer_name' => 'Kamal',
+                'customer_phone' => '0771112233',
+                'customer_address' => '12 Temple Road, Nugegoda',
+                'number_plate' => $plate,
+                'site_type' => $kind === 'installation' ? 'home' : 'commercial',
+                'job_kind' => $kind,
+            ])->assertCreated();
+
+            $this->postJson('/api/bills/'.$bill->json('id').'/items', [
+                'type' => 'labor',
+                'labor_item_id' => $laborId,
+                'quantity' => 1,
+            ])->assertCreated()->assertJsonPath('item.description', $name);
+        }
     }
 
     public function test_other_shops_cannot_admit_a_site(): void
