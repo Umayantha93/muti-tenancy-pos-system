@@ -34,6 +34,8 @@ class BusinessTypes
 
     public const MOBILE_SHOP = 'mobile_shop';
 
+    public const DELIVERY = 'delivery';
+
     /**
      * @return list<string>
      */
@@ -42,7 +44,7 @@ class BusinessTypes
         return [
             self::GARAGE, self::TYRE, self::DEVICE_REPAIR, self::AC_SERVICE, self::CCTV, self::PAINT,
             self::PHOTOGRAPHY, self::CLOTHING, self::SALON, self::COTTAGE,
-            self::STORE, self::MOBILE_SHOP,
+            self::STORE, self::MOBILE_SHOP, self::DELIVERY,
         ];
     }
 
@@ -87,6 +89,9 @@ class BusinessTypes
                 'job_bookings', 'job_photos', 'job_videos', 'job_commissions', 'show_bill_technicians', 'comeback_repair',
                 'serial_inventory',
             ], $inventoryExtras, $shared),
+            self::DELIVERY => array_merge([
+                'delivery_orders', 'delivery_lorries', 'delivery_rates',
+            ], $shared),
         ];
     }
 
@@ -128,6 +133,7 @@ class BusinessTypes
                 'line_discounts', 'line_vat', 'job_bookings', 'serial_inventory', 'sold_inventory_report',
                 ...$inventoryExtras, 'cash_up', ...$whatsapp,
             ],
+            self::DELIVERY => ['cash_up', 'line_discounts', 'line_vat', 'sold_inventory_report', 'bill_profits', ...$whatsapp],
             default => ['cash_up', 'line_discounts', 'line_vat', 'sold_inventory_report', ...$whatsapp],
         };
     }
@@ -160,6 +166,7 @@ class BusinessTypes
             self::PHOTOGRAPHY, self::SALON => 'ORD',
             self::CLOTHING, self::STORE, self::MOBILE_SHOP => 'SALE',
             self::COTTAGE => 'STAY',
+            self::DELIVERY => 'DLV',
             self::DEVICE_REPAIR => 'REP',
             default => 'JOB',
         };
@@ -197,6 +204,7 @@ class BusinessTypes
             'ac-pro',
             'cctv-pro',
             'mobile-pro',
+            'haul-pro',
             'Growth',
             'Trial',
             'Custom',
@@ -224,6 +232,7 @@ class BusinessTypes
             self::AC_SERVICE => 'ac-pro',
             self::CCTV => 'cctv-pro',
             self::PAINT => 'paint-pro',
+            self::DELIVERY => 'haul-pro',
             default => 'garage-pro',
         };
     }
@@ -293,6 +302,11 @@ class BusinessTypes
                 ['value' => 'part', 'label' => 'Color / material', 'kind' => 'stock'],
                 ['value' => 'discount', 'label' => 'Discount', 'kind' => 'discount'],
             ],
+            self::DELIVERY => [
+                ['value' => 'freight', 'label' => 'Freight', 'kind' => 'charge'],
+                ['value' => 'charge', 'label' => 'Other charge', 'kind' => 'charge'],
+                ['value' => 'discount', 'label' => 'Discount', 'kind' => 'discount'],
+            ],
             default => [
                 ['value' => 'labor', 'label' => 'Labor', 'kind' => 'charge', 'allow_qty' => true],
                 ['value' => 'part', 'label' => 'Inventory', 'kind' => 'stock'],
@@ -310,7 +324,7 @@ class BusinessTypes
             'labor', 'charge', 'part', 'service', 'service_addon',
             'session', 'package', 'print', 'addon',
             'product', 'alteration',
-            'room', 'amenity', 'meal',
+            'room', 'amenity', 'meal', 'freight',
         ];
     }
 
