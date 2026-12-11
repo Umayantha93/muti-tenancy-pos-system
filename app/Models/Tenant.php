@@ -113,6 +113,9 @@ class Tenant extends Model
             if ($tenant->business_type === BusinessTypes::GARAGE) {
                 Supplier::ensureWalkInFor((int) $tenant->id);
             }
+            if ($tenant->business_type === BusinessTypes::DELIVERY) {
+                \App\Models\DeliveryRateBand::seedDefaultsFor((int) $tenant->id);
+            }
         });
     }
 
