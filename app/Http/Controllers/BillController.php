@@ -515,6 +515,7 @@ class BillController extends Controller
             'driver_name', 'driver_phone', 'customer_id', 'customer_name', 'customer_phone', 'customer_address',
             'number_plate', 'chassis_number', 'make', 'model', 'year',
             'appliance_type', 'site_type', 'fault_description', 'service_place', 'admission_date',
+            'mileage', 'next_service_mileage', 'next_service_due_on',
         ])->isEmpty();
         $dateOnly = array_key_exists('admission_date', $data)
             && collect($data)->except(['admission_date'])->isEmpty();

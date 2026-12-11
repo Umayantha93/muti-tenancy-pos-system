@@ -196,6 +196,43 @@ class JobCustomerReassignTest extends TestCase
         ])->assertStatus(422)->assertJsonPath('message', 'Closed bills cannot be edited.');
     }
 
+    public function test_owe_in_job_card_header_can_correct_customer_details(): void
+    {
+        Sanctum::actingAs($this->garageUser());
+
+        $job = $this->postJson('/api/bills', [
+            'customer_name' => 'Alutek Grup',
+            'customer_phone' => '0778888888',
+            'customer_address' => 'Colombo',
+            'number_plate' => 'AL-6001',
+            'mileage' => 12000,
+        ])->assertCreated()->json();
+        $this->postJson('/api/bills/'.$job['id'].'/items', [
+            'type' => 'labor', 'description' => 'Service', 'quantity' => 1, 'unit_price' => 5000,
+        ])->assertCreated();
+        $this->postJson('/api/bills/'.$job['id'].'/owe-in', [
+            'due_date' => now()->addDays(5)->toDateString(),
+        ])->assertOk();
+
+        $this->putJson('/api/bills/'.$job['id'], [
+            'customer_name' => 'Alutek Group',
+            'customer_phone' => '0779999999',
+            'customer_address' => 'Kandy',
+            'number_plate' => 'AL-6001',
+            'mileage' => 12000,
+            'next_service_mileage' => 17000,
+        ])->assertOk()
+            ->assertJsonPath('status', 'owe_in')
+            ->assertJsonPath('customer.name', 'Alutek Group')
+            ->assertJsonPath('customer.phone', '0779999999')
+            ->assertJsonPath('customer.address', 'Kandy')
+            ->assertJsonPath('mileage', 12000);
+
+        $this->putJson('/api/bills/'.$job['id'], [
+            'status' => 'open',
+        ])->assertStatus(422)->assertJsonPath('message', 'Owe-in bills cannot be edited. Record a payment instead.');
+    }
+
     private function garageUser(): User
     {
         $features = collect([
