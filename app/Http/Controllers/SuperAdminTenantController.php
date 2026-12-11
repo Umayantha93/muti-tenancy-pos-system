@@ -837,6 +837,9 @@ class SuperAdminTenantController extends Controller
         if ($type === BusinessTypes::GARAGE && in_array('admit_paint', $next, true)) {
             BusinessTypes::seedPaintWorkspace((int) $tenant->id);
         }
+        if ($type === BusinessTypes::DELIVERY) {
+            \App\Models\DeliveryRateBand::seedDefaultsFor((int) $tenant->id);
+        }
     }
 
     private function audit(Request $request, string $action, ?Tenant $tenant, array $metadata = []): void

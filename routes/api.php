@@ -21,6 +21,8 @@ use App\Http\Controllers\CottageRoomController;
 use App\Http\Controllers\CottageStayController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DeliveryOrderController;
+use App\Http\Controllers\DeliveryYardController;
 use App\Http\Controllers\DiscountTypeController;
 use App\Http\Controllers\EmployeeController;
 use App\Http\Controllers\EmployeeLeaveController;
@@ -324,6 +326,27 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
         Route::middleware('feature:customer_display')->group(function () {
             Route::get('/clothing/display', [ClothingController::class, 'showDisplay']);
             Route::put('/clothing/display', [ClothingController::class, 'updateDisplay']);
+        });
+
+        Route::middleware('feature:delivery_orders')->group(function () {
+            Route::get('/delivery/today', [DeliveryOrderController::class, 'today']);
+            Route::get('/delivery/orders', [DeliveryOrderController::class, 'index']);
+            Route::post('/delivery/orders', [DeliveryOrderController::class, 'store']);
+            Route::get('/delivery/orders/{order}', [DeliveryOrderController::class, 'show']);
+            Route::put('/delivery/orders/{order}', [DeliveryOrderController::class, 'update']);
+            Route::post('/delivery/orders/{order}/status', [DeliveryOrderController::class, 'status']);
+            Route::post('/delivery/orders/{order}/payments', [DeliveryOrderController::class, 'pay']);
+        });
+
+        Route::middleware('feature:delivery_lorries')->group(function () {
+            Route::get('/delivery/lorries', [DeliveryYardController::class, 'lorries']);
+            Route::post('/delivery/lorries', [DeliveryYardController::class, 'storeLorry']);
+            Route::put('/delivery/lorries/{lorry}', [DeliveryYardController::class, 'updateLorry']);
+        });
+
+        Route::middleware('feature:delivery_rates')->group(function () {
+            Route::get('/delivery/rates', [DeliveryYardController::class, 'rates']);
+            Route::put('/delivery/rates/{band}', [DeliveryYardController::class, 'updateRate']);
         });
 
         Route::middleware('feature:cottage_rooms')->group(function () {
