@@ -67,6 +67,7 @@ return [
         'Inventory' => 'තොග',
         'Find inventory' => 'තොගය සොයන්න',
         'Customers' => 'පාරිභෝගිකයෝ',
+        'Companies' => 'සමාගම්',
         'Team' => 'කණ්ඩායම',
         'Shifts' => 'මුර',
         'Leave' => 'නිවාඩු',
