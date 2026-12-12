@@ -67,6 +67,7 @@ return [
         'Inventory' => 'Inventory',
         'Find inventory' => 'Find inventory',
         'Customers' => 'Customers',
+        'Companies' => 'Companies',
         'Team' => 'Team',
         'Shifts' => 'Shifts',
         'Leave' => 'Leave',
