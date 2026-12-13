@@ -86,11 +86,20 @@ class SuperAdminBillController extends Controller
             'customer_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'customer_phone' => ['sometimes', 'nullable', 'regex:/^[0-9+() -]{7,20}$/'],
             'customer_address' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'number_plate' => ['sometimes', 'nullable', 'string', 'max:30'],
+            'make' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'model' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'admission_date' => ['sometimes', 'required', 'date'],
         ]);
         if (collect(['customer_id', 'customer_name', 'customer_phone', 'customer_address'])->contains(fn (string $key) => array_key_exists($key, $data))) {
             $this->correctCustomer($tenant, $bill, $data);
         }
-        unset($data['customer_id'], $data['customer_name'], $data['customer_phone'], $data['customer_address']);
+        if (collect(['number_plate', 'make', 'model'])->contains(fn (string $key) => array_key_exists($key, $data))) {
+            $this->correctVehicle($tenant, $bill, $data);
+        }
+        $this->keepExisting($data, 'mileage', $bill->mileage, 'The mileage cannot be removed.');
+        $this->keepExisting($data, 'next_service_mileage', $bill->next_service_mileage, 'The next service km cannot be removed.');
+        unset($data['customer_id'], $data['customer_name'], $data['customer_phone'], $data['customer_address'], $data['number_plate'], $data['make'], $data['model']);
         $bill->update([...$data, 'updated_by' => $request->user()->id]);
 
         return $this->moneyJson($bill->fresh()->load(['customer', 'vehicle', 'items.part', 'payments.receiver', 'creator', 'employees:id,name,position']));
@@ -520,6 +529,51 @@ class SuperAdminBillController extends Controller
         if ($updates !== []) {
             $customer->update($updates);
         }
+    }
+
+    /**
+     * Correct the vehicle already on this job. Status does not block the change.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function correctVehicle(Tenant $tenant, Bill $bill, array $data): void
+    {
+        $vehicle = $bill->vehicle;
+        abort_unless($vehicle && (int) $vehicle->tenant_id === (int) $tenant->id, 422, 'This job has no vehicle to change.');
+
+        $updates = [];
+        if (array_key_exists('number_plate', $data)) {
+            $plate = strtoupper(trim((string) $data['number_plate']));
+            abort_if($plate === '', 422, 'Enter the vehicle number.');
+            $updates['number_plate'] = $plate;
+        }
+        if (array_key_exists('make', $data)) {
+            $make = trim((string) ($data['make'] ?? ''));
+            $make = $make !== '' ? $make : null;
+            $this->refuseCleared($vehicle->make, $make, 'The make cannot be removed.');
+            $updates['make'] = $make;
+        }
+        if (array_key_exists('model', $data)) {
+            $model = trim((string) ($data['model'] ?? ''));
+            $model = $model !== '' ? $model : null;
+            $this->refuseCleared($vehicle->model, $model, 'The model cannot be removed.');
+            $updates['model'] = $model;
+        }
+        if ($updates !== []) {
+            $vehicle->update($updates);
+        }
+    }
+
+    private function keepExisting(array $data, string $key, mixed $current, string $message): void
+    {
+        if (! array_key_exists($key, $data)) {
+            return;
+        }
+        $next = $data[$key];
+        if (is_string($next)) {
+            $next = trim($next) !== '' ? trim($next) : null;
+        }
+        $this->refuseCleared($current, $next, $message);
     }
 
     private function customerIsShared(Tenant $tenant, Bill $bill, Customer $customer): bool
