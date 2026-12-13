@@ -7,8 +7,10 @@ use App\Models\DeliveryAssignment;
 use App\Models\DeliveryLorry;
 use App\Models\DeliveryOrder;
 use App\Models\DeliveryRateBand;
+use App\Models\DeliveryDriverMonth;
 use App\Models\Employee;
 use App\Services\BillCalculator;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -169,6 +171,112 @@ class DeliveryOrderController extends Controller
         return response()->json($order->fresh()->present());
     }
 
+    public function driverPay(Request $request): JsonResponse
+    {
+        $year = $request->integer('year') ?: (int) now()->year;
+        $month = $request->integer('month') ?: (int) now()->month;
+        $start = Carbon::create($year, $month, 1)->startOfMonth();
+        $end = $start->copy()->endOfMonth();
+
+        $assignments = DeliveryAssignment::query()
+            ->with(['crew.employee:id,name', 'order:id,status,scheduled_on'])
+            ->where('actual_km', '>', 0)
+            ->whereHas('order', function ($query) use ($start, $end) {
+                $query->where('status', 'completed')
+                    ->whereDate('scheduled_on', '>=', $start->toDateString())
+                    ->whereDate('scheduled_on', '<=', $end->toDateString());
+            })
+            ->get();
+
+        $rates = DeliveryDriverMonth::query()
+            ->where('year', $year)
+            ->where('month', $month)
+            ->get()
+            ->keyBy('employee_id');
+
+        $rows = [];
+        foreach ($assignments as $assignment) {
+            $driver = $assignment->crew->firstWhere('role', 'driver');
+            if (! $driver) {
+                continue;
+            }
+            $id = $driver->employee_id;
+            $rows[$id] ??= [
+                'employee_id' => $id,
+                'name' => $driver->employee?->name ?? 'Driver',
+                'km' => 0.0,
+                'batta' => 0.0,
+                'advance' => 0.0,
+                'ot_hours' => 0.0,
+                'ot_pay' => 0.0,
+            ];
+            $rows[$id]['km'] += (float) $assignment->actual_km;
+            $rows[$id]['batta'] += (float) $assignment->batta;
+            $rows[$id]['advance'] += (float) $assignment->advance;
+            $rows[$id]['ot_hours'] += $assignment->otHours();
+            $rows[$id]['ot_pay'] += $assignment->otPay();
+        }
+
+        $named = Employee::query()->where('active', true)->whereRaw('lower(position) = ?', ['driver'])->get(['id', 'name']);
+        foreach ($named as $employee) {
+            $rows[$employee->id] ??= [
+                'employee_id' => $employee->id,
+                'name' => $employee->name,
+                'km' => 0.0,
+                'batta' => 0.0,
+                'advance' => 0.0,
+                'ot_hours' => 0.0,
+                'ot_pay' => 0.0,
+            ];
+        }
+
+        $data = collect($rows)->map(function (array $row) use ($rates) {
+            $rate = (float) ($rates->get($row['employee_id'])?->rate_per_km ?? 0);
+            $gross = round($row['km'] * $rate, 2);
+            $deductions = round($row['batta'] + $row['advance'], 2);
+
+            return [
+                'employee_id' => $row['employee_id'],
+                'name' => $row['name'],
+                'km' => round($row['km'], 1),
+                'rate_per_km' => $rate,
+                'gross' => $gross,
+                'batta' => round($row['batta'], 2),
+                'advance' => round($row['advance'], 2),
+                'ot_hours' => round($row['ot_hours'], 2),
+                'ot_pay' => round($row['ot_pay'], 2),
+                'net' => round($gross - $deductions + $row['ot_pay'], 2),
+            ];
+        })->sortBy('name')->values();
+
+        return response()->json([
+            'year' => $year,
+            'month' => $month,
+            'data' => $data,
+        ]);
+    }
+
+    public function saveDriverRate(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'employee_id' => ['required', 'integer', Rule::exists('employees', 'id')->where('tenant_id', $request->user()->tenant_id)],
+            'year' => ['required', 'integer', 'min:2000', 'max:2100'],
+            'month' => ['required', 'integer', 'min:1', 'max:12'],
+            'rate_per_km' => ['required', 'numeric', 'min:0'],
+        ]);
+
+        $sheet = DeliveryDriverMonth::query()->updateOrCreate(
+            [
+                'employee_id' => $data['employee_id'],
+                'year' => $data['year'],
+                'month' => $data['month'],
+            ],
+            ['rate_per_km' => $data['rate_per_km']],
+        );
+
+        return response()->json($sheet);
+    }
+
     public function status(Request $request, DeliveryOrder $order): JsonResponse
     {
         $data = $request->validate([
@@ -177,6 +285,14 @@ class DeliveryOrderController extends Controller
             'receiver_note' => ['nullable', 'string'],
         ]);
         $next = $data['status'];
+        if ($next === 'draft' && $order->assignments()->whereNotNull('delivery_lorry_id')->exists()) {
+            if ($order->status !== 'cancelled') {
+                throw ValidationException::withMessages([
+                    'status' => ['An order with a lorry stays accepted. Take the lorry off before it can be a draft.'],
+                ]);
+            }
+            $next = 'accepted';
+        }
         $this->assertTransition($order, $next);
 
         if (in_array($next, DeliveryOrder::HOLDING, true)) {
@@ -235,6 +351,13 @@ class DeliveryOrderController extends Controller
                 'amount' => ['Assign a lorry before taking a payment.'],
             ]);
         }
+        $order->load('assignments');
+        $driven = (float) $order->assignments->sum('actual_km');
+        if ($driven <= 0 && (float) $order->distance_km <= 0) {
+            throw ValidationException::withMessages([
+                'amount' => ['Add the kilometres the lorry travelled before taking a payment.'],
+            ]);
+        }
 
         DB::transaction(function () use ($order, $data, $request, $calculator) {
             $order->syncBill();
@@ -247,9 +370,8 @@ class DeliveryOrderController extends Controller
                 'received_by' => $request->user()->id,
             ]);
             $calculator->recalculate($bill);
-            $bill->refresh();
-            if ((float) $bill->balance_due <= 0.009 && $order->status === 'completed') {
-                $order->update(['status' => 'settled']);
+            if (in_array($order->status, ['accepted', 'ongoing'], true)) {
+                $order->update(['status' => 'completed']);
             }
         });
 
@@ -295,10 +417,17 @@ class DeliveryOrderController extends Controller
             'assignments' => ['nullable', 'array'],
             'assignments.*.lorry_id' => ['required', 'integer', Rule::exists('delivery_lorries', 'id')->where('tenant_id', $tenantId)],
             'assignments.*.cargo_note' => ['nullable', 'string', 'max:255'],
+            'assignments.*.actual_km' => ['nullable', 'numeric', 'min:0', 'max:2000'],
+            'assignments.*.batta' => ['nullable', 'numeric', 'min:0'],
+            'assignments.*.company_pays_batta' => ['sometimes', 'boolean'],
+            'assignments.*.advance' => ['nullable', 'numeric', 'min:0'],
             'assignments.*.fuel_litres' => ['nullable', 'numeric', 'min:0'],
             'assignments.*.fuel_price' => ['nullable', 'numeric', 'min:0'],
             'assignments.*.fuel_amount' => ['nullable', 'numeric', 'min:0'],
             'assignments.*.fuel_is_lump' => ['sometimes', 'boolean'],
+            'assignments.*.company_pays_fuel' => ['sometimes', 'boolean'],
+            'assignments.*.hours_worked' => ['nullable', 'numeric', 'min:0', 'max:24'],
+            'assignments.*.ot_hourly_rate' => ['nullable', 'numeric', 'min:0'],
             'assignments.*.toll' => ['nullable', 'numeric', 'min:0'],
             'assignments.*.other_cost' => ['nullable', 'numeric', 'min:0'],
             'assignments.*.other_label' => ['nullable', 'string', 'max:255'],
@@ -433,16 +562,25 @@ class DeliveryOrderController extends Controller
         }
         foreach ($data['assignments'] ?? [] as $row) {
             $lump = (bool) ($row['fuel_is_lump'] ?? false);
-            $fuel = $lump
+            $fuel = array_key_exists('fuel_amount', $row) && $lump
                 ? round((float) ($row['fuel_amount'] ?? 0), 2)
-                : round((float) ($row['fuel_litres'] ?? 0) * (float) ($row['fuel_price'] ?? 0), 2);
+                : ($lump
+                    ? round((float) ($row['fuel_amount'] ?? 0), 2)
+                    : round((float) ($row['fuel_litres'] ?? 0) * (float) ($row['fuel_price'] ?? 0), 2));
             $assignment = $order->assignments()->create([
                 'delivery_lorry_id' => $row['lorry_id'],
                 'cargo_note' => $row['cargo_note'] ?? null,
+                'actual_km' => $row['actual_km'] ?? 0,
+                'batta' => $row['batta'] ?? 0,
+                'company_pays_batta' => (bool) ($row['company_pays_batta'] ?? false),
+                'advance' => $row['advance'] ?? 0,
                 'fuel_litres' => $lump ? null : ($row['fuel_litres'] ?? null),
                 'fuel_price' => $lump ? null : ($row['fuel_price'] ?? null),
                 'fuel_amount' => $fuel,
                 'fuel_is_lump' => $lump,
+                'company_pays_fuel' => (bool) ($row['company_pays_fuel'] ?? false),
+                'hours_worked' => $row['hours_worked'] ?? null,
+                'ot_hourly_rate' => $row['ot_hourly_rate'] ?? 0,
                 'toll' => $row['toll'] ?? 0,
                 'other_cost' => $row['other_cost'] ?? 0,
                 'other_label' => $row['other_label'] ?? null,
@@ -481,11 +619,11 @@ class DeliveryOrderController extends Controller
     {
         $allowed = [
             'draft' => ['accepted', 'cancelled'],
-            'accepted' => ['ongoing', 'cancelled', 'draft'],
+            'accepted' => ['ongoing', 'cancelled'],
             'ongoing' => ['completed'],
             'completed' => ['settled'],
             'settled' => [],
-            'cancelled' => ['draft'],
+            'cancelled' => ['draft', 'accepted'],
         ];
         if (! in_array($next, $allowed[$order->status] ?? [], true)) {
             throw ValidationException::withMessages([
@@ -504,8 +642,10 @@ class DeliveryOrderController extends Controller
             'id' => $lorry->id,
             'plate' => $lorry->plate,
             'body' => $lorry->body,
+            'trunk_ft' => $lorry->trunk_ft,
             'capacity_ton' => (float) $lorry->capacity_ton,
             'km_per_litre' => $lorry->km_per_litre !== null ? (float) $lorry->km_per_litre : null,
+            'rate_per_km' => (float) $lorry->rate_per_km,
             'status' => $lorry->status,
             'revenue_license_on' => $lorry->revenue_license_on?->toDateString(),
             'insurance_on' => $lorry->insurance_on?->toDateString(),

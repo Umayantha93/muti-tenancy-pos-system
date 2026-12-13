@@ -55,12 +55,14 @@ class DeliveryTenantTest extends TestCase
         $box = $this->postJson('/api/delivery/lorries', [
             'plate' => 'WP CA-4821',
             'body' => 'box',
+            'trunk_ft' => '14.5',
             'capacity_ton' => 3.5,
             'km_per_litre' => 4.5,
-        ])->assertCreated()->json('id');
+        ])->assertCreated()->assertJsonPath('trunk_ft', '14.5')->json('id');
         $open = $this->postJson('/api/delivery/lorries', [
             'plate' => 'WP LB-2290',
             'body' => 'open',
+            'trunk_ft' => '12.5',
             'capacity_ton' => 2,
         ])->assertCreated()->json('id');
 
@@ -154,6 +156,106 @@ class DeliveryTenantTest extends TestCase
             'bill_return' => true,
             'status' => 'draft',
         ])->assertCreated()->assertJsonPath('freight', 11000);
+    }
+
+    public function test_kilometres_bill_company_paid_batta_and_driver_salary(): void
+    {
+        [, $owner] = $this->tenantWithUser();
+        Sanctum::actingAs($owner);
+
+        $lorry = $this->postJson('/api/delivery/lorries', [
+            'plate' => 'WP KM-1001',
+            'body' => 'box',
+            'trunk_ft' => '20.5',
+            'rate_per_km' => 80,
+        ])->assertCreated()->json('id');
+
+        $driver = $this->employee('Kamal Silva', '910000001V');
+
+        $draft = $this->postJson('/api/delivery/orders', [
+            'customer_name' => 'Jaffna Traders',
+            'customer_phone' => '0772001004',
+            'pickup_name' => 'Jaffna Market',
+            'drop_name' => 'Pettah',
+            'scheduled_on' => now()->toDateString(),
+            'status' => 'draft',
+        ])->assertCreated()->assertJsonPath('status', 'draft');
+
+        $order = $this->putJson('/api/delivery/orders/'.$draft->json('id'), [
+            'customer_name' => 'Jaffna Traders',
+            'customer_phone' => '0772001004',
+            'pickup_name' => 'Jaffna Market',
+            'drop_name' => 'Pettah',
+            'scheduled_on' => now()->toDateString(),
+            'status' => 'draft',
+            'assignments' => [[
+                'lorry_id' => $lorry,
+                'actual_km' => 100,
+                'batta' => 1500,
+                'company_pays_batta' => true,
+                'advance' => 500,
+                'fuel_amount' => 4000,
+                'fuel_is_lump' => true,
+                'company_pays_fuel' => false,
+                'hours_worked' => 11,
+                'ot_hourly_rate' => 200,
+                'crew' => [['employee_id' => $driver, 'role' => 'driver', 'charge' => 0]],
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('status', 'accepted')
+            ->assertJsonPath('freight', 8000)
+            ->assertJsonPath('billed_extras', 1500)
+            ->assertJsonPath('customer_total', 9500)
+            ->assertJsonPath('trip_cost', 4000)
+            ->assertJsonPath('assignments.0.ot_hours', 2)
+            ->assertJsonPath('assignments.0.ot_pay', 400);
+
+        $this->postJson('/api/delivery/orders/'.$order->json('id').'/status', [
+            'status' => 'draft',
+        ])->assertStatus(422);
+
+        $this->postJson('/api/delivery/orders/'.$order->json('id').'/payments', [
+            'amount' => 1,
+            'method' => 'cash',
+        ])->assertOk()
+            ->assertJsonPath('status', 'completed');
+
+        $this->putJson('/api/delivery/driver-pay', [
+            'employee_id' => $driver,
+            'year' => (int) now()->year,
+            'month' => (int) now()->month,
+            'rate_per_km' => 50,
+        ])->assertOk();
+
+        $this->getJson('/api/delivery/driver-pay?year='.now()->year.'&month='.now()->month)
+            ->assertOk()
+            ->assertJsonPath('data.0.employee_id', $driver)
+            ->assertJsonPath('data.0.km', 100)
+            ->assertJsonPath('data.0.batta', 1500)
+            ->assertJsonPath('data.0.advance', 500)
+            ->assertJsonPath('data.0.ot_hours', 2)
+            ->assertJsonPath('data.0.ot_pay', 400)
+            ->assertJsonPath('data.0.gross', 5000)
+            ->assertJsonPath('data.0.net', 3400);
+
+        $held = $this->postJson('/api/delivery/orders', [
+            'customer_name' => 'Galle Mills',
+            'customer_phone' => '0772001005',
+            'pickup_name' => 'Galle',
+            'drop_name' => 'Colombo',
+            'scheduled_on' => now()->addDay()->toDateString(),
+            'status' => 'draft',
+            'assignments' => [[
+                'lorry_id' => $lorry,
+                'actual_km' => 0,
+                'crew' => [['employee_id' => $driver, 'role' => 'driver', 'charge' => 0]],
+            ]],
+        ])->assertCreated()->assertJsonPath('status', 'accepted');
+
+        $this->postJson('/api/delivery/orders/'.$held->json('id').'/payments', [
+            'amount' => 100,
+            'method' => 'cash',
+        ])->assertStatus(422);
     }
 
     /**

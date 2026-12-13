@@ -16,10 +16,10 @@ class TenantUserSeeder extends Seeder
 {
     public function run(): void
     {
-        User::updateOrCreate(['email' => 'superadmin@bay06.lk'], [
+        User::updateOrCreate(['email' => 'admin@iubits.cc'], [
             'tenant_id' => null,
             'name' => 'Platform Administrator',
-            'password' => Hash::make('Umayantha@1234'),
+            'password' => Hash::make('password'),
             'role' => 'super_admin',
             'status' => 'active',
         ]);
@@ -34,6 +34,7 @@ class TenantUserSeeder extends Seeder
                 'contact_email' => $tenantData['owner_email'],
                 'contact_phone' => $tenantData['owner_phone'],
                 'contact_phones' => [['label' => 'Business', 'number' => $tenantData['owner_phone']]],
+                'address' => $tenantData['address'],
                 'status' => 'active',
                 'plan' => $tenantData['plan'],
                 'payment_plan' => $tenantData['payment_plan'],
@@ -71,86 +72,17 @@ class TenantUserSeeder extends Seeder
     private function tenants(): array
     {
         return [
-            [
-                'business_name' => 'Bay 06 Garage',
-                'business_type' => BusinessTypes::GARAGE,
-                'owner_name' => 'Garage Owner',
-                'owner_phone' => '0771234567',
-                'owner_email' => 'admin@garage.lk',
-                'plan' => 'garage-pro',
-                'payment_plan' => 'monthly',
-                'plan_amount' => 15000,
-            ],
-            [
-                'business_name' => 'Lens & Light Studio',
-                'business_type' => BusinessTypes::PHOTOGRAPHY,
-                'owner_name' => 'Photo Owner',
-                'owner_phone' => '0772234567',
-                'owner_email' => 'owner@photo.lk',
-                'plan' => 'studio-pro',
-                'payment_plan' => 'monthly',
-                'plan_amount' => 12000,
-            ],
-            [
-                'business_name' => 'Thread & Co',
-                'business_type' => BusinessTypes::CLOTHING,
-                'owner_name' => 'Boutique Owner',
-                'owner_phone' => '0777654321',
-                'owner_email' => 'owner@clothing.lk',
-                'plan' => 'retail-pro',
-                'payment_plan' => 'yearly',
-                'plan_amount' => 120000,
-            ],
-            [
-                'business_name' => 'Hillside Cottages',
-                'business_type' => BusinessTypes::COTTAGE,
-                'owner_name' => 'Cottage Owner',
-                'owner_phone' => '0779988776',
-                'owner_email' => 'owner@cottage.lk',
-                'plan' => 'stay-pro',
-                'payment_plan' => 'monthly',
-                'plan_amount' => 18000,
-            ],
-            [
-                'business_name' => 'MyDearShop',
-                'business_type' => BusinessTypes::STORE,
-                'owner_name' => 'Charls',
-                'owner_phone' => '0771002003',
-                'owner_email' => 'charlsjayasundara@gmail.com',
-                'plan' => 'store-pro',
-                'payment_plan' => 'monthly',
-                'plan_amount' => 15000,
-            ],
-            [
-                'business_name' => 'SpeedFix Auto Care',
-                'business_type' => BusinessTypes::GARAGE,
-                'owner_name' => 'SpeedFix Owner',
-                'owner_phone' => '0772003004',
-                'owner_email' => 'owner@speedfix.lk',
-                'plan' => 'garage-pro',
-                'payment_plan' => 'monthly',
-                'plan_amount' => 15000,
-            ],
-            [
-                'business_name' => 'ClearView CCTV',
-                'business_type' => BusinessTypes::CCTV,
-                'owner_name' => 'CCTV Owner',
-                'owner_phone' => '0774103300',
-                'owner_email' => 'owner@cctv.lk',
-                'plan' => 'cctv-pro',
-                'payment_plan' => 'monthly',
-                'plan_amount' => 15000,
-            ],
-            [
-                'business_name' => 'Mr Paint',
-                'business_type' => BusinessTypes::PAINT,
-                'owner_name' => 'Paint Owner',
-                'owner_phone' => '0773004005',
-                'owner_email' => 'owner@paint.lk',
-                'plan' => 'paint-pro',
-                'payment_plan' => 'monthly',
-                'plan_amount' => 15000,
-            ],
+            ['business_name' => 'Sajee Auto Scanning', 'business_type' => BusinessTypes::GARAGE, 'owner_name' => 'MASL KUMARA', 'owner_phone' => '0773453909', 'owner_email' => 'chamalkahasintha123@gmail.com', 'plan' => 'garage-pro', 'payment_plan' => 'monthly', 'plan_amount' => 3500, 'address' => null],
+            ['business_name' => 'Sunshine Auto Spa', 'business_type' => BusinessTypes::GARAGE, 'owner_name' => 'Lahiru Sanjeewa', 'owner_phone' => '0714593913', 'owner_email' => 'lsanjeewa403@gmail.com', 'plan' => 'garage-pro', 'payment_plan' => 'monthly', 'plan_amount' => 3500, 'address' => 'No 23, Balagolla, Kengalla'],
+            ['business_name' => 'Ajith Mobile and Video', 'business_type' => BusinessTypes::MOBILE_SHOP, 'owner_name' => 'Tharindu Avishka', 'owner_phone' => '0772669435', 'owner_email' => 'ajithvideo5600@gmail.com', 'plan' => 'mobile-pro', 'payment_plan' => 'monthly', 'plan_amount' => 3500, 'address' => 'no: 20, upstairs new shopping complex, Nittambuwa'],
+            ['business_name' => 'Bobby Lanka Auto Mart and Services', 'business_type' => BusinessTypes::GARAGE, 'owner_name' => 'WASL WIJERATHNE', 'owner_phone' => '0773723833', 'owner_email' => 'bobbylankaautomart@gmail.com', 'plan' => 'garage-pro', 'payment_plan' => 'monthly', 'plan_amount' => 4000, 'address' => '673/3, Aththanagalle Road, Nittambuwa.'],
+            ['business_name' => 'RUSIRU MOTORS & TVS', 'business_type' => BusinessTypes::GARAGE, 'owner_name' => 'Rusiru Udayanga', 'owner_phone' => '+94771958007', 'owner_email' => 'rusiruudayanga1984@gmail.com', 'plan' => 'garage-pro', 'payment_plan' => 'monthly', 'plan_amount' => 3500, 'address' => 'No 121/1, Veyangoda Road, Minuwangoda.'],
+            ['business_name' => 'Casual Club', 'business_type' => BusinessTypes::CLOTHING, 'owner_name' => 'Boutique Owner', 'owner_phone' => '0777654321', 'owner_email' => 'owner@clothing.lk', 'plan' => 'retail-pro', 'payment_plan' => 'yearly', 'plan_amount' => 120000, 'address' => '12 Galle Road, Colombo 03'],
+            ['business_name' => 'Mr Paint', 'business_type' => BusinessTypes::PAINT, 'owner_name' => 'Paint Owner', 'owner_phone' => '0773004005', 'owner_email' => 'owner@paint.lk', 'plan' => 'paint-pro', 'payment_plan' => 'monthly', 'plan_amount' => 15000, 'address' => 'No. 48, Baseline Road, Colombo 09'],
+            ['business_name' => 'Cool Air Services', 'business_type' => BusinessTypes::AC_SERVICE, 'owner_name' => 'Nuwan Perera', 'owner_phone' => '0774102200', 'owner_email' => 'owner@ac.lk', 'plan' => 'ac-pro', 'payment_plan' => 'monthly', 'plan_amount' => 15000, 'address' => 'No. 12, High Level Road, Nugegoda'],
+            ['business_name' => 'ClearView CCTV', 'business_type' => BusinessTypes::CCTV, 'owner_name' => 'CCTV Owner', 'owner_phone' => '0774103300', 'owner_email' => 'owner@cctv.lk', 'plan' => 'cctv-pro', 'payment_plan' => 'monthly', 'plan_amount' => 15000, 'address' => 'No. 48, Galle Road, Colombo 03'],
+            ['business_name' => 'Global client', 'business_type' => BusinessTypes::CCTV, 'owner_name' => 'bandara', 'owner_phone' => '0752166622', 'owner_email' => 'umayantha93@gmail.com', 'plan' => 'cctv-pro', 'payment_plan' => 'monthly', 'plan_amount' => 2000, 'address' => 'gadaladeniya road'],
+            ['business_name' => 'Ceylon Haul', 'business_type' => BusinessTypes::DELIVERY, 'owner_name' => 'Ceylon Haul Owner', 'owner_phone' => '0775550101', 'owner_email' => 'owner@ceylonhaul.lk', 'plan' => 'haul-pro', 'payment_plan' => 'monthly', 'plan_amount' => 18000, 'address' => null],
         ];
     }
 
