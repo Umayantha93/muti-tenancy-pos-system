@@ -336,6 +336,8 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
             Route::put('/delivery/orders/{order}', [DeliveryOrderController::class, 'update']);
             Route::post('/delivery/orders/{order}/status', [DeliveryOrderController::class, 'status']);
             Route::post('/delivery/orders/{order}/payments', [DeliveryOrderController::class, 'pay']);
+            Route::get('/delivery/driver-pay', [DeliveryOrderController::class, 'driverPay']);
+            Route::put('/delivery/driver-pay', [DeliveryOrderController::class, 'saveDriverRate']);
         });
 
         Route::middleware('feature:delivery_lorries')->group(function () {

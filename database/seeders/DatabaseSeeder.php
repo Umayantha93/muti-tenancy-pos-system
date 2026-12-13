@@ -14,12 +14,17 @@ class DatabaseSeeder extends Seeder
         $this->call([
             FeatureSeeder::class,
             TenantUserSeeder::class,
-            PosDemoDataSeeder::class,
-            MyDearShopDemoSeeder::class,
-            PaintShopDemoSeeder::class,
-            AcServiceDemoSeeder::class,
-            CctvDemoSeeder::class,
-            ClothingDemoSeeder::class,
+            SajeeAutoScanningSeeder::class,
+            SunshineAutoSpaSeeder::class,
+            AjithMobileAndVideoSeeder::class,
+            BobbyLankaAutoMartSeeder::class,
+            RusiruMotorsSeeder::class,
+            CasualClubSeeder::class,
+            MrPaintSeeder::class,
+            CoolAirServicesSeeder::class,
+            ClearViewCctvSeeder::class,
+            GlobalClientSeeder::class,
+            CeylonHaulSeeder::class,
         ]);
     }
 }

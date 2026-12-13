@@ -84,6 +84,14 @@ class DeliveryOrder extends Model
 
     public function freightAmount(): float
     {
+        $this->loadMissing('assignments.lorry');
+        $driven = (float) $this->assignments->sum(
+            fn (DeliveryAssignment $assignment) => (float) $assignment->actual_km * (float) ($assignment->lorry->rate_per_km ?? 0),
+        );
+        if ($driven > 0) {
+            return round($driven, 2);
+        }
+
         $km = (float) $this->distance_km;
         if ($this->bill_return) {
             $km *= 2;
@@ -100,11 +108,24 @@ class DeliveryOrder extends Model
         return $minimum > $freight ? $minimum : $freight;
     }
 
+    public function billedExtras(): float
+    {
+        $this->loadMissing('assignments');
+
+        return round((float) $this->assignments->sum(function (DeliveryAssignment $assignment) {
+            $batta = $assignment->company_pays_batta ? (float) $assignment->batta : 0;
+            $fuel = $assignment->company_pays_fuel ? (float) $assignment->fuel_amount : 0;
+
+            return $batta + $fuel;
+        }), 2);
+    }
+
     public function customerTotal(?float $freight = null): float
     {
         $freight ??= $this->freightAmount();
 
         return round($freight
+            + $this->billedExtras()
             + (float) $this->loading_charge
             + (float) $this->unloading_charge
             + (float) $this->waiting_charge
@@ -186,7 +207,7 @@ class DeliveryOrder extends Model
             'bill:id,bill_number,status,amount_paid,balance_due',
             'stops',
             'cargo',
-            'assignments.lorry:id,plate,body,capacity_ton,km_per_litre,status',
+            'assignments.lorry:id,plate,body,trunk_ft,capacity_ton,km_per_litre,rate_per_km,status',
             'assignments.crew.employee:id,name,position',
         ]);
 
@@ -220,6 +241,7 @@ class DeliveryOrder extends Model
             'receiver_note' => $this->receiver_note,
             'notes' => $this->notes,
             'freight' => $freight,
+            'billed_extras' => $this->billedExtras(),
             'customer_total' => $customerTotal,
             'trip_cost' => $trip,
             'margin' => round($customerTotal - $trip, 2),
@@ -244,10 +266,19 @@ class DeliveryOrder extends Model
                     'id' => $assignment->id,
                     'lorry_id' => $assignment->delivery_lorry_id,
                     'cargo_note' => $assignment->cargo_note,
+                    'actual_km' => (float) $assignment->actual_km,
+                    'batta' => (float) $assignment->batta,
+                    'company_pays_batta' => (bool) $assignment->company_pays_batta,
+                    'advance' => (float) $assignment->advance,
                     'fuel_litres' => $assignment->fuel_litres !== null ? (float) $assignment->fuel_litres : null,
                     'fuel_price' => $assignment->fuel_price !== null ? (float) $assignment->fuel_price : null,
                     'fuel_amount' => (float) $assignment->fuel_amount,
                     'fuel_is_lump' => (bool) $assignment->fuel_is_lump,
+                    'company_pays_fuel' => (bool) $assignment->company_pays_fuel,
+                    'hours_worked' => $assignment->hours_worked !== null ? (float) $assignment->hours_worked : null,
+                    'ot_hourly_rate' => (float) $assignment->ot_hourly_rate,
+                    'ot_hours' => $assignment->otHours(),
+                    'ot_pay' => $assignment->otPay(),
                     'toll' => (float) $assignment->toll,
                     'other_cost' => (float) $assignment->other_cost,
                     'other_label' => $assignment->other_label,

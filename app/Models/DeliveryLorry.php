@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
-    'plate', 'body', 'capacity_ton', 'km_per_litre', 'status',
+    'plate', 'body', 'trunk_ft', 'capacity_ton', 'km_per_litre', 'rate_per_km', 'status',
     'revenue_license_on', 'insurance_on', 'notes', 'branch_id',
 ])]
 class DeliveryLorry extends Model
@@ -20,6 +20,11 @@ class DeliveryLorry extends Model
 
     public const BODIES = ['box', 'open', 'heavy', 'city'];
 
+    public const TRUNK_LENGTHS = [
+        '8.5', '10', '10.5', '12', '12.5', '14', '14.5', '16', '16.5',
+        '17', '17.5', '18', '18.5', '19', '20', '20.5', '21', '22', '22.5', '24',
+    ];
+
     public const STATUSES = ['available', 'maintenance'];
 
     protected function casts(): array
@@ -27,6 +32,7 @@ class DeliveryLorry extends Model
         return [
             'capacity_ton' => 'decimal:2',
             'km_per_litre' => 'decimal:2',
+            'rate_per_km' => 'decimal:2',
             'revenue_license_on' => 'date',
             'insurance_on' => 'date',
         ];
