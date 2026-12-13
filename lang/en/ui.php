@@ -91,6 +91,7 @@ return [
         'Rate card' => 'Rate card',
         'Today' => 'Today',
         'Crew' => 'Crew',
+        'Driver pay' => 'Driver pay',
         'Payments' => 'Payments',
         'New sale' => 'New sale',
         'Catalog' => 'Catalog',

@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\Bill;
 use App\Models\BillItem;
+use App\Models\Customer;
 use App\Models\Feature;
 use App\Models\Part;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Models\Vehicle;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -141,6 +143,111 @@ class SuperAdminBillTest extends TestCase
             ->assertJsonPath('last_page', 2)
             ->assertJsonPath('total', 2)
             ->assertJsonPath('data.0.id', $older);
+    }
+
+    public function test_super_admin_can_edit_customer_details_on_a_closed_bill(): void
+    {
+        [$tenant, $owner, $admin] = $this->garageTenantWithAdmin();
+        Sanctum::actingAs($owner);
+
+        $bill = $this->postJson('/api/bills', [
+            'customer_name' => 'Atthanagalla Rajamaha Wiharaya',
+            'customer_phone' => '0771234567',
+            'customer_address' => 'Atthanagalla',
+            'number_plate' => '32 SRI 3113',
+        ])->assertCreated()->json();
+        Bill::findOrFail($bill['id'])->update(['status' => 'closed']);
+
+        Sanctum::actingAs($admin);
+        $this->putJson("/api/super-admin/tenants/{$tenant->id}/bills/{$bill['id']}", [
+            'customer_name' => 'Atthanagalla Rajamaha Viharaya',
+            'customer_phone' => '0777654321',
+            'customer_address' => 'Attanagalla',
+        ])->assertOk()
+            ->assertJsonPath('status', 'closed')
+            ->assertJsonPath('customer.id', $bill['customer']['id'])
+            ->assertJsonPath('customer.name', 'Atthanagalla Rajamaha Viharaya')
+            ->assertJsonPath('customer.phone', '0777654321')
+            ->assertJsonPath('customer.address', 'Attanagalla');
+    }
+
+    public function test_super_admin_can_edit_the_invoice_panel_on_a_closed_bill(): void
+    {
+        [$tenant, $owner, $admin] = $this->garageTenantWithAdmin();
+        Sanctum::actingAs($owner);
+
+        $bill = $this->postJson('/api/bills', [
+            'customer_name' => 'Atthanagalla Rajamaha Wiharaya',
+            'customer_phone' => '0771234567',
+            'number_plate' => '32 SRI 3113',
+            'make' => 'Mercedenze',
+            'model' => 'Benz',
+        ])->assertCreated()->json();
+        Bill::findOrFail($bill['id'])->update([
+            'status' => 'closed',
+            'mileage' => 265519,
+            'next_service_mileage' => 270519,
+            'admission_date' => '2026-11-05',
+        ]);
+
+        Sanctum::actingAs($admin);
+        $this->putJson("/api/super-admin/tenants/{$tenant->id}/bills/{$bill['id']}", [
+            'number_plate' => '',
+            'make' => 'Mercedes',
+        ])->assertStatus(422);
+
+        $this->putJson("/api/super-admin/tenants/{$tenant->id}/bills/{$bill['id']}", [
+            'customer_name' => 'Atthanagalla Rajamaha Viharaya',
+            'customer_phone' => '0771234567',
+            'number_plate' => '32 sri 3114',
+            'make' => 'Mercedes',
+            'model' => 'Benz',
+            'mileage' => 265520,
+            'next_service_mileage' => 270520,
+            'admission_date' => '2026-11-06',
+        ])->assertOk()
+            ->assertJsonPath('status', 'closed')
+            ->assertJsonPath('customer.name', 'Atthanagalla Rajamaha Viharaya')
+            ->assertJsonPath('vehicle.number_plate', '32 SRI 3114')
+            ->assertJsonPath('vehicle.make', 'Mercedes')
+            ->assertJsonPath('vehicle.model', 'Benz')
+            ->assertJsonPath('mileage', 265520)
+            ->assertJsonPath('next_service_mileage', 270520)
+            ->assertJsonPath('admission_date', '2026-11-06');
+
+        $this->assertSame($bill['vehicle']['id'], Vehicle::query()->where('number_plate', '32 SRI 3114')->value('id'));
+    }
+
+    public function test_super_admin_customer_rename_on_a_shared_customer_stays_on_this_bill(): void
+    {
+        [$tenant, $owner, $admin] = $this->garageTenantWithAdmin();
+        Sanctum::actingAs($owner);
+
+        $first = $this->postJson('/api/bills', [
+            'customer_name' => 'Alutek Group',
+            'customer_phone' => '0771111111',
+            'number_plate' => 'AL-1001',
+        ])->assertCreated()->json();
+        $second = $this->postJson('/api/bills', [
+            'customer_name' => 'Alutek Group',
+            'customer_phone' => '0771111111',
+            'number_plate' => 'AL-1002',
+        ])->assertCreated()->json();
+        Bill::findOrFail($first['id'])->update(['status' => 'paid']);
+
+        Sanctum::actingAs($admin);
+        $moved = $this->putJson("/api/super-admin/tenants/{$tenant->id}/bills/{$first['id']}", [
+            'customer_name' => 'AKU Industries',
+            'customer_phone' => '0772222222',
+            'customer_address' => 'Kandy',
+        ])->assertOk()
+            ->assertJsonPath('status', 'paid')
+            ->assertJsonPath('customer.name', 'AKU Industries')
+            ->assertJsonPath('customer.phone', '0772222222');
+
+        $this->assertNotSame($first['customer']['id'], $moved->json('customer.id'));
+        $this->assertSame('Alutek Group', Customer::query()->findOrFail($first['customer']['id'])->name);
+        $this->assertSame($first['customer']['id'], Bill::query()->findOrFail($second['id'])->customer_id);
     }
 
     public function test_tenant_users_cannot_access_platform_invoice_tools(): void

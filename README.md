@@ -47,7 +47,7 @@ On the API host, set `FRONTEND_URL=https://iubits.cc`, then run `php artisan con
 
 | Console | Email | Password | Role |
 | --- | --- | --- | --- |
-| Platform | `superadmin@bay06.lk` | `password` | Super administrator |
+| Platform | `admin@iubits.cc` | `password` | Super administrator |
 | Tenant | `admin@garage.lk` | `password` | Business owner |
 | Tenant | `owner2@garage.lk` | `password` | Business owner |
 | Tenant | `cashier@garage.lk` | `password` | Staff |

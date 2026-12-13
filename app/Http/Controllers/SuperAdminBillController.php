@@ -7,6 +7,7 @@ use App\Models\Bill;
 use App\Models\BillItem;
 use App\Models\BillPayment;
 use App\Models\CottageStay;
+use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\LaborItem;
 use App\Models\Part;
@@ -14,6 +15,7 @@ use App\Models\PhotoBooking;
 use App\Models\RetailSale;
 use App\Models\ServiceAddon;
 use App\Models\Tenant;
+use App\Models\Vehicle;
 use App\Services\BillCalculator;
 use App\Services\BranchInventory;
 use App\Services\MonetaryView;
@@ -77,7 +79,27 @@ class SuperAdminBillController extends Controller
             'odometer' => ['nullable', 'integer', 'min:0'],
             'mileage' => ['nullable', 'integer', 'min:0'],
             'next_service_mileage' => ['nullable', 'integer', 'min:0'],
+            'customer_id' => [
+                'sometimes', 'nullable', 'integer',
+                Rule::exists('customers', 'id')->where('tenant_id', $tenant->id),
+            ],
+            'customer_name' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'customer_phone' => ['sometimes', 'nullable', 'regex:/^[0-9+() -]{7,20}$/'],
+            'customer_address' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'number_plate' => ['sometimes', 'nullable', 'string', 'max:30'],
+            'make' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'model' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'admission_date' => ['sometimes', 'required', 'date'],
         ]);
+        if (collect(['customer_id', 'customer_name', 'customer_phone', 'customer_address'])->contains(fn (string $key) => array_key_exists($key, $data))) {
+            $this->correctCustomer($tenant, $bill, $data);
+        }
+        if (collect(['number_plate', 'make', 'model'])->contains(fn (string $key) => array_key_exists($key, $data))) {
+            $this->correctVehicle($tenant, $bill, $data);
+        }
+        $this->keepExisting($data, 'mileage', $bill->mileage, 'The mileage cannot be removed.');
+        $this->keepExisting($data, 'next_service_mileage', $bill->next_service_mileage, 'The next service km cannot be removed.');
+        unset($data['customer_id'], $data['customer_name'], $data['customer_phone'], $data['customer_address'], $data['number_plate'], $data['make'], $data['model']);
         $bill->update([...$data, 'updated_by' => $request->user()->id]);
 
         return $this->moneyJson($bill->fresh()->load(['customer', 'vehicle', 'items.part', 'payments.receiver', 'creator', 'employees:id,name,position']));
@@ -429,6 +451,182 @@ class SuperAdminBillController extends Controller
             'line_discount' => $discount,
             'line_total' => round($net - $discount, 2),
         ];
+    }
+
+    /**
+     * Point this job at another customer, or correct the customer already on it.
+     * A shared customer is never renamed in place. Status does not block the change.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function correctCustomer(Tenant $tenant, Bill $bill, array $data): void
+    {
+        $customer = $bill->customer;
+        abort_unless($customer && (int) $customer->tenant_id === (int) $tenant->id, 422, 'This job has no customer to change.');
+
+        $explicitId = ! empty($data['customer_id']);
+        $target = null;
+        $keepTargetContact = false;
+
+        if ($explicitId) {
+            $target = Customer::query()->where('tenant_id', $tenant->id)->find($data['customer_id']);
+            abort_unless($target, 422, 'That customer was not found.');
+        } elseif (array_key_exists('customer_name', $data)) {
+            $name = trim((string) ($data['customer_name'] ?? ''));
+            if ($name !== '' && strcasecmp($name, trim((string) $customer->name)) !== 0) {
+                $matches = Customer::query()
+                    ->where('tenant_id', $tenant->id)
+                    ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])
+                    ->whereKeyNot($customer->id)
+                    ->get();
+                if ($matches->count() > 1) {
+                    abort(422, 'More than one customer uses that name. Pick the customer from the list.');
+                }
+                if ($matches->count() === 1) {
+                    $target = $matches->first();
+                    $keepTargetContact = true;
+                } elseif ($this->customerIsShared($tenant, $bill, $customer)) {
+                    $target = $this->customerForNewName($tenant, $customer, $data, $name);
+                    $keepTargetContact = true;
+                }
+            }
+        }
+
+        if ($target && (int) $target->id !== (int) $customer->id) {
+            $bill->customer_id = $target->id;
+            if ($bill->vehicle && (int) $bill->vehicle->customer_id !== (int) $target->id) {
+                $bill->vehicle->update(['customer_id' => $target->id]);
+            }
+            $customer = $target;
+            if ($keepTargetContact) {
+                return;
+            }
+        }
+
+        $updates = [];
+        if (array_key_exists('customer_name', $data)) {
+            $name = trim((string) ($data['customer_name'] ?? ''));
+            $this->refuseCleared($customer->name, $name !== '' ? $name : null, 'The customer name cannot be removed.');
+            if ($name !== '') {
+                $updates['name'] = $name;
+            }
+        }
+        if (array_key_exists('customer_phone', $data)) {
+            $phone = trim((string) ($data['customer_phone'] ?? ''));
+            $this->refuseCleared($customer->phone, $phone !== '' ? $phone : null, 'The customer phone cannot be removed.');
+            if ($phone !== '' && $phone !== (string) $customer->phone) {
+                $taken = Customer::query()->where('tenant_id', $tenant->id)->where('phone', $phone)->whereKeyNot($customer->id)->exists();
+                abort_if($taken, 422, 'That phone is already used by another customer.');
+            }
+            $updates['phone'] = $phone !== '' ? $phone : $customer->phone;
+        }
+        if (array_key_exists('customer_address', $data)) {
+            $address = trim((string) ($data['customer_address'] ?? ''));
+            $address = $address !== '' ? $address : null;
+            $this->refuseCleared($customer->address, $address, 'The customer address cannot be removed.');
+            $updates['address'] = $address ?? $customer->address;
+        }
+        if ($updates !== []) {
+            $customer->update($updates);
+        }
+    }
+
+    /**
+     * Correct the vehicle already on this job. Status does not block the change.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function correctVehicle(Tenant $tenant, Bill $bill, array $data): void
+    {
+        $vehicle = $bill->vehicle;
+        abort_unless($vehicle && (int) $vehicle->tenant_id === (int) $tenant->id, 422, 'This job has no vehicle to change.');
+
+        $updates = [];
+        if (array_key_exists('number_plate', $data)) {
+            $plate = strtoupper(trim((string) $data['number_plate']));
+            abort_if($plate === '', 422, 'Enter the vehicle number.');
+            $updates['number_plate'] = $plate;
+        }
+        if (array_key_exists('make', $data)) {
+            $make = trim((string) ($data['make'] ?? ''));
+            $make = $make !== '' ? $make : null;
+            $this->refuseCleared($vehicle->make, $make, 'The make cannot be removed.');
+            $updates['make'] = $make;
+        }
+        if (array_key_exists('model', $data)) {
+            $model = trim((string) ($data['model'] ?? ''));
+            $model = $model !== '' ? $model : null;
+            $this->refuseCleared($vehicle->model, $model, 'The model cannot be removed.');
+            $updates['model'] = $model;
+        }
+        if ($updates !== []) {
+            $vehicle->update($updates);
+        }
+    }
+
+    private function keepExisting(array $data, string $key, mixed $current, string $message): void
+    {
+        if (! array_key_exists($key, $data)) {
+            return;
+        }
+        $next = $data[$key];
+        if (is_string($next)) {
+            $next = trim($next) !== '' ? trim($next) : null;
+        }
+        $this->refuseCleared($current, $next, $message);
+    }
+
+    private function customerIsShared(Tenant $tenant, Bill $bill, Customer $customer): bool
+    {
+        $otherBills = Bill::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer->id)
+            ->whereKeyNot($bill->id)
+            ->exists();
+        $otherVehicles = Vehicle::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer->id)
+            ->when($bill->vehicle_id, fn ($query) => $query->whereKeyNot($bill->vehicle_id))
+            ->exists();
+
+        return $otherBills || $otherVehicles;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function customerForNewName(Tenant $tenant, Customer $customer, array $data, string $name): Customer
+    {
+        $phone = trim((string) ($data['customer_phone'] ?? ''));
+        if ($phone !== '' && $phone === trim((string) $customer->phone)) {
+            $phone = '';
+        }
+        if ($phone !== '') {
+            abort_if(
+                Customer::query()->where('tenant_id', $tenant->id)->where('phone', $phone)->exists(),
+                422,
+                'That phone is already used by another customer.',
+            );
+        }
+
+        $created = new Customer([
+            'name' => $name,
+            'phone' => $phone !== '' ? $phone : null,
+            'address' => array_key_exists('customer_address', $data)
+                ? (trim((string) $data['customer_address']) !== '' ? trim((string) $data['customer_address']) : $customer->address)
+                : $customer->address,
+        ]);
+        $created->tenant_id = $tenant->id;
+        $created->save();
+
+        return $created;
+    }
+
+    private function refuseCleared(mixed $current, mixed $next, string $message): void
+    {
+        $had = trim((string) ($current ?? '')) !== '';
+        $has = trim((string) ($next ?? '')) !== '';
+        abort_if($had && ! $has, 422, $message);
     }
 
     private function assertBillTenant(Tenant $tenant, Bill $bill): void
