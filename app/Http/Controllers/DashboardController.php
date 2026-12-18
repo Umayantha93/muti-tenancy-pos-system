@@ -44,10 +44,10 @@ class DashboardController extends Controller
         $lowStock = null;
         $branchId = BranchQuery::idForRead($request);
         if ($user->canAccessFeature('parts_inventory')) {
-            $lowThreshold = $type === BusinessTypes::PAINT ? 250 : 5;
+            [$operator, $bound] = BusinessTypes::lowStockBound($type);
             $lowStock = $branchId
-                ? BranchStock::query()->where('branch_id', $branchId)->whereNotNull('part_id')->where('qty', '<=', $lowThreshold)->count()
-                : Part::where('stock_qty', '<=', $lowThreshold)->count();
+                ? BranchStock::query()->where('branch_id', $branchId)->whereNotNull('part_id')->where('qty', $operator, $bound)->count()
+                : Part::where('stock_qty', $operator, $bound)->count();
         } elseif ($user->canAccessFeature('product_catalog')) {
             $lowStock = $branchId
                 ? BranchStock::query()->where('branch_id', $branchId)->whereNotNull('product_id')->where('qty', '<=', 5)->count()

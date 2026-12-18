@@ -61,8 +61,8 @@ class ReportController extends Controller
             $products->each(fn (Product $product) => $product->setAttribute('stock_qty', (int) ($productQtys[$product->id] ?? 0)));
         }
         $stockItems = $parts->concat($products);
-        $lowThreshold = $request->user()->tenant?->business_type === BusinessTypes::PAINT ? 250 : 5;
-        $lowStock = $stockItems->filter(fn ($item) => (int) $item->stock_qty <= $lowThreshold)->values();
+        $lowType = (string) ($request->user()->tenant?->business_type ?? BusinessTypes::GARAGE);
+        $lowStock = $stockItems->filter(fn ($item) => BusinessTypes::isLowStock($lowType, $item->stock_qty))->values();
 
         $payrollMonth = (int) $from->month;
         $payrollYear = (int) $from->year;

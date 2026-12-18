@@ -36,15 +36,19 @@ class PartSaleController extends Controller
     public function store(Request $request, BillCalculator $calculator): JsonResponse
     {
         $data = $request->validate([
+            'customer_id' => ['nullable', 'integer', Rule::exists('customers', 'id')->where('tenant_id', $request->user()->tenant_id)],
             'customer_name' => ['nullable', 'string', 'max:255'],
             'customer_phone' => ['nullable', 'regex:/^[0-9+() -]{7,20}$/'],
             'notes' => ['nullable', 'string'],
             'payment_method' => ['nullable', 'string', 'max:50'],
             'payment_amount' => ['nullable', 'numeric', 'min:0'],
             'discount' => ['nullable', 'numeric', 'min:0'],
+            'on_credit' => ['sometimes', 'boolean'],
+            'override_credit_limit' => ['sometimes', 'boolean'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.part_id' => ['required', Rule::exists('parts', 'id')->where('tenant_id', $request->user()->tenant_id)],
             'items.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
             'items.*.serials' => ['nullable', 'array'],
             'items.*.serials.*' => ['string', 'max:40'],
             'items.*.warranty_months' => ['nullable', 'integer', 'min:0', 'max:120'],
@@ -53,7 +57,14 @@ class PartSaleController extends Controller
         ]);
 
         $sale = DB::transaction(function () use ($data, $request, $calculator) {
-            if (! empty($data['customer_phone'])) {
+            $type = BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? BusinessTypes::GARAGE));
+            $onCredit = ! empty($data['on_credit']);
+            if (! empty($data['customer_id'])) {
+                $customer = Customer::query()->findOrFail($data['customer_id']);
+                if (! empty($data['customer_name'])) {
+                    $customer->update(['name' => $data['customer_name']]);
+                }
+            } elseif (! empty($data['customer_phone'])) {
                 $customer = Customer::firstOrCreate(
                     ['phone' => $data['customer_phone']],
                     ['name' => $data['customer_name'] ?? 'Walk-in customer'],
@@ -68,6 +79,19 @@ class PartSaleController extends Controller
                 );
             }
 
+            if ($onCredit) {
+                if ($type !== BusinessTypes::WHOLESALE) {
+                    throw ValidationException::withMessages([
+                        'on_credit' => ['Credit sales are for wholesale companies.'],
+                    ]);
+                }
+                if (! $customer->phone || $customer->phone === '0000000000') {
+                    throw ValidationException::withMessages([
+                        'customer_id' => ['Choose a customer before selling on credit.'],
+                    ]);
+                }
+            }
+
             $sale = PartSale::create([
                 'customer_id' => $customer->id,
                 'status' => 'completed',
@@ -75,7 +99,6 @@ class PartSaleController extends Controller
                 'created_by' => $request->user()->id,
             ]);
 
-            $type = BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? BusinessTypes::GARAGE));
             $bill = Bill::create([
                 'bill_number' => $request->user()->tenant?->claimNextBillNumber()
                     ?? (BusinessTypes::billPrefix($type).'-'.now()->format('Ymd').'-'.strtoupper(str()->random(6))),
@@ -109,9 +132,12 @@ class PartSaleController extends Controller
                 if ($quantityError = StockUnit::quantityError($part->stock_unit, $qty, $type)) {
                     throw ValidationException::withMessages(['quantity' => [$quantityError]]);
                 }
+                $agreedPrice = $type === BusinessTypes::WHOLESALE && array_key_exists('unit_price', $line) && $line['unit_price'] !== null && $line['unit_price'] !== '';
                 $layers = $serials !== []
                     ? [['quantity' => $qty, 'unit_price' => (float) $part->price]]
-                    : $part->salePriceLayers($qty);
+                    : ($agreedPrice
+                        ? [['quantity' => $qty, 'unit_price' => round((float) $line['unit_price'], 2)]]
+                        : $part->salePriceLayers($qty));
                 $warranty = $request->user()->canAccessFeature('warranties')
                     ? WarrantyPeriod::resolve(
                         $line['warranty_starts_on'] ?? null,
@@ -157,9 +183,11 @@ class PartSaleController extends Controller
 
             $calculator->recalculate($bill);
 
-            $payAmount = isset($data['payment_amount'])
-                ? (float) $data['payment_amount']
-                : (float) $bill->fresh()->balance_due;
+            $payAmount = $onCredit
+                ? (isset($data['payment_amount']) ? (float) $data['payment_amount'] : 0.0)
+                : (isset($data['payment_amount'])
+                    ? (float) $data['payment_amount']
+                    : (float) $bill->fresh()->balance_due);
 
             if ($payAmount > 0) {
                 BillPayment::create([
@@ -170,6 +198,18 @@ class PartSaleController extends Controller
                     'received_by' => $request->user()->id,
                 ]);
                 $calculator->recalculate($bill->fresh());
+            }
+
+            if ($onCredit) {
+                $bill = $bill->fresh();
+                $this->guardCreditLimit($request, $customer, $bill);
+                if ((float) $bill->balance_due > 0) {
+                    $terms = max(0, (int) ($customer->payment_terms_days ?? 30));
+                    $bill->update([
+                        'status' => 'owe_in',
+                        'owe_in_due_date' => today()->addDays($terms)->toDateString(),
+                    ]);
+                }
             }
 
             $sale->update(['bill_id' => $bill->id]);
@@ -183,5 +223,25 @@ class PartSaleController extends Controller
     public function show(PartSale $sale): JsonResponse
     {
         return $this->moneyJson($sale->load(['customer', 'bill.items.part', 'bill.payments', 'creator']));
+    }
+
+    private function guardCreditLimit(Request $request, Customer $customer, Bill $bill): void
+    {
+        if ($customer->credit_limit === null) {
+            return;
+        }
+
+        $already = (float) $customer->bills()
+            ->where('id', '!=', $bill->id)
+            ->where('balance_due', '>', 0)
+            ->sum('balance_due');
+        $projected = round($already + (float) $bill->balance_due, 2);
+        $limit = round((float) $customer->credit_limit, 2);
+        $override = $request->user()->role === 'business_owner' && $request->boolean('override_credit_limit');
+        if ($projected > $limit + 0.001 && ! $override) {
+            throw ValidationException::withMessages([
+                'credit_limit' => ["This sale would put {$customer->name} over the credit limit of ".number_format($limit, 2).'. An owner can override it.'],
+            ]);
+        }
     }
 }

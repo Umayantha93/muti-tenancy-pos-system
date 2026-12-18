@@ -3,9 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\Bill;
+use App\Models\BillItem;
 use App\Models\Customer;
+use App\Support\BusinessTypes;
+use Dompdf\Dompdf;
+use Dompdf\Options;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 
 class CustomerController extends Controller
@@ -17,7 +22,8 @@ class CustomerController extends Controller
             ->withSum(['bills as outstanding_balance' => fn ($query) => $query->where('balance_due', '>', 0)], 'balance_due')
             ->when($request->filled('search'), fn ($query) => $query->where(fn ($nested) => $nested
                 ->where('name', 'like', '%'.$request->string('search').'%')
-                ->orWhere('phone', 'like', '%'.$request->string('search').'%')))
+                ->orWhere('phone', 'like', '%'.$request->string('search').'%')
+                ->orWhere('area', 'like', '%'.$request->string('search').'%')))
             ->when($request->filled('phone'), fn ($query) => $query->where('phone', 'like', '%'.$request->string('phone').'%'))
             ->when($request->filled('name'), fn ($query) => $query->where('name', 'like', '%'.$request->string('name').'%'))
             ->latest()
@@ -38,7 +44,8 @@ class CustomerController extends Controller
             ->whereHas('bills', fn ($query) => $query->where('balance_due', '>', 0))
             ->when($request->filled('search'), fn ($query) => $query->where(fn ($nested) => $nested
                 ->where('name', 'like', '%'.$request->string('search').'%')
-                ->orWhere('phone', 'like', '%'.$request->string('search').'%')))
+                ->orWhere('phone', 'like', '%'.$request->string('search').'%')
+                ->orWhere('area', 'like', '%'.$request->string('search').'%')))
             ->orderByDesc('outstanding_balance')
             ->paginate($request->integer('per_page', 50));
 
@@ -69,6 +76,47 @@ class CustomerController extends Controller
         ])->loadCount(['vehicles', 'bills']);
 
         return $this->moneyJson($this->decorate($customer));
+    }
+
+    public function statementPdf(Request $request, Customer $customer): Response
+    {
+        $this->assertWholesale($request);
+        $customer->load([
+            'bills' => fn ($query) => $query->with('payments')->orderBy('admission_date')->orderBy('id'),
+        ]);
+
+        $options = new Options;
+        $options->set('defaultFont', 'DejaVu Sans');
+        $dompdf = new Dompdf($options);
+        $dompdf->loadHtml($this->statementHtml($request, $customer), 'UTF-8');
+        $dompdf->setPaper('A4', 'portrait');
+        $dompdf->render();
+        $filename = 'statement-'.$customer->id.'.pdf';
+
+        return response($dompdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+        ]);
+    }
+
+    public function lastPrices(Request $request, Customer $customer): JsonResponse
+    {
+        $this->assertWholesale($request);
+
+        $rows = BillItem::query()
+            ->where('type', 'part')
+            ->whereNotNull('part_id')
+            ->whereHas('bill', fn ($query) => $query->where('customer_id', $customer->id))
+            ->orderByDesc('id')
+            ->get(['id', 'part_id', 'unit_price'])
+            ->unique('part_id')
+            ->map(fn (BillItem $item) => [
+                'part_id' => $item->part_id,
+                'unit_price' => $item->unit_price,
+            ])
+            ->values();
+
+        return response()->json(['data' => $rows]);
     }
 
     public function update(Request $request, Customer $customer): JsonResponse
@@ -180,6 +228,9 @@ class CustomerController extends Controller
             'address' => ['nullable', 'string', 'max:255'],
             'sms_opt_in' => ['sometimes', 'boolean'],
             'is_vip' => ['sometimes', 'boolean'],
+            'credit_limit' => ['nullable', 'numeric', 'min:0'],
+            'payment_terms_days' => ['nullable', 'integer', 'min:0', 'max:365'],
+            'area' => ['nullable', 'string', 'max:120'],
         ]);
 
         if (array_key_exists('name', $data) && trim((string) $data['name']) === '') {
@@ -191,7 +242,100 @@ class CustomerController extends Controller
         if (! $update && ! array_key_exists('sms_opt_in', $data)) {
             $data['sms_opt_in'] = true;
         }
+        $type = BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? ''));
+        if (! $update && $type === BusinessTypes::WHOLESALE && ! array_key_exists('payment_terms_days', $data)) {
+            $data['payment_terms_days'] = 30;
+        }
+        if (array_key_exists('credit_limit', $data) && $data['credit_limit'] === '') {
+            $data['credit_limit'] = null;
+        }
 
         return $data;
+    }
+
+    private function assertWholesale(Request $request): void
+    {
+        $type = BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? ''));
+        abort_unless($type === BusinessTypes::WHOLESALE, 403, 'This is for wholesale companies.');
+    }
+
+    private function statementHtml(Request $request, Customer $customer): string
+    {
+        $e = fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $money = fn ($value): string => number_format((float) $value, 2);
+        $business = $request->user()->tenant?->business_name ?? 'Wholesale';
+        $buckets = ['current' => 0.0, '1_30' => 0.0, '31_60' => 0.0, '61_plus' => 0.0];
+        $outstanding = 0.0;
+
+        $html = '<html><head><meta charset="utf-8"><style>
+            body { font-family: "DejaVu Sans", sans-serif; font-size: 11px; color: #20221f; }
+            h1 { font-size: 16px; margin: 0; }
+            h2 { font-size: 13px; margin: 16px 0 6px; }
+            p.sub { margin: 4px 0 12px; color: #4f544e; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+            th, td { border: 1px solid #d7d3c8; padding: 5px 6px; }
+            th { background: #167c73; color: #fff; text-align: left; font-size: 9px; text-transform: uppercase; }
+            td.num, th.num { text-align: right; white-space: nowrap; }
+            tr.total td { font-weight: bold; background: #f3f0e8; }
+        </style></head><body>';
+        $html .= '<h1>'.$e($business).'</h1>';
+        $html .= '<p class="sub">Statement for '.$e($customer->name);
+        if ($customer->phone) {
+            $html .= ' · '.$e($customer->phone);
+        }
+        if ($customer->area) {
+            $html .= ' · '.$e($customer->area);
+        }
+        $html .= '<br>'.now()->toDateString().'</p>';
+
+        $html .= '<h2>Bills</h2><table><thead><tr><th>Bill</th><th>Date</th><th>Due</th><th>Status</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>';
+        if ($customer->bills->isEmpty()) {
+            $html .= '<tr><td colspan="7">No bills yet.</td></tr>';
+        }
+        foreach ($customer->bills as $bill) {
+            $balance = (float) $bill->balance_due;
+            $outstanding += $balance;
+            if ($balance > 0) {
+                $buckets[$this->ageBucket($bill)] += $balance;
+            }
+            $html .= '<tr><td>'.$e($bill->bill_number).'</td><td>'.$e($bill->admission_date?->toDateString()).'</td><td>'.$e($bill->owe_in_due_date?->toDateString() ?: '—').'</td><td>'.$e($bill->status).'</td><td class="num">'.$money($bill->subtotal).'</td><td class="num">'.$money($bill->amount_paid).'</td><td class="num">'.$money($balance).'</td></tr>';
+        }
+        $html .= '<tr class="total"><td colspan="6">Outstanding</td><td class="num">'.$money($outstanding).'</td></tr></tbody></table>';
+
+        $html .= '<h2>How old the debt is</h2><table><thead><tr><th>Current</th><th class="num">1–30 days</th><th class="num">31–60 days</th><th class="num">Over 60 days</th></tr></thead><tbody><tr>';
+        $html .= '<td class="num">'.$money($buckets['current']).'</td><td class="num">'.$money($buckets['1_30']).'</td><td class="num">'.$money($buckets['31_60']).'</td><td class="num">'.$money($buckets['61_plus']).'</td>';
+        $html .= '</tr></tbody></table>';
+
+        $html .= '<h2>Payments</h2><table><thead><tr><th>Date</th><th>Bill</th><th>Method</th><th class="num">Amount</th></tr></thead><tbody>';
+        $payments = $customer->bills->flatMap(fn (Bill $bill) => $bill->payments->map(fn ($payment) => [$bill, $payment]));
+        if ($payments->isEmpty()) {
+            $html .= '<tr><td colspan="4">No payments yet.</td></tr>';
+        }
+        foreach ($payments as [$bill, $payment]) {
+            $html .= '<tr><td>'.$e($payment->paid_at?->toDateString()).'</td><td>'.$e($bill->bill_number).'</td><td>'.$e($payment->method).'</td><td class="num">'.$money($payment->amount).'</td></tr>';
+        }
+        $html .= '</tbody></table></body></html>';
+
+        return $html;
+    }
+
+    private function ageBucket(Bill $bill): string
+    {
+        $due = $bill->owe_in_due_date ?? $bill->admission_date;
+        if (! $due) {
+            return 'current';
+        }
+        $days = (int) $due->copy()->startOfDay()->diffInDays(now()->startOfDay(), false);
+        if ($days <= 0) {
+            return 'current';
+        }
+        if ($days <= 30) {
+            return '1_30';
+        }
+        if ($days <= 60) {
+            return '31_60';
+        }
+
+        return '61_plus';
     }
 }

@@ -142,7 +142,7 @@ class SuperAdminTenantController extends Controller
             if ($request->hasFile('logo')) {
                 $tenant->update(['logo' => $request->file('logo')->store('tenants', 'public')]);
             }
-            User::create([
+            $owner = User::create([
                 'tenant_id' => $tenant->id,
                 'name' => $data['owner_name'],
                 'email' => $data['owner_email'],
@@ -150,6 +150,7 @@ class SuperAdminTenantController extends Controller
                 'role' => 'business_owner',
                 'status' => 'active',
             ]);
+            \App\Models\TenantPartner::ensurePrimary($tenant, $owner);
             $allowed = BusinessTypes::featuresForType($data['business_type']);
             $requested = $data['features'] ?? BusinessTypes::defaults($data['business_type']);
             $requested = BusinessTypes::fillGarageAdmitDefaults($data['business_type'], array_values(array_intersect($requested, $allowed)));
@@ -839,6 +840,12 @@ class SuperAdminTenantController extends Controller
         }
         if ($type === BusinessTypes::DELIVERY) {
             \App\Models\DeliveryRateBand::seedDefaultsFor((int) $tenant->id);
+        }
+        if ($type === BusinessTypes::WHOLESALE) {
+            $owner = $tenant->users()->where('role', 'business_owner')->orderBy('id')->first();
+            if ($owner) {
+                \App\Models\TenantPartner::ensurePrimary($tenant, $owner);
+            }
         }
     }
 
