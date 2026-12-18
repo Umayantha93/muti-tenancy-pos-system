@@ -69,6 +69,7 @@ use App\Http\Controllers\TenantProfileController;
 use App\Http\Controllers\TenantStaffController;
 use App\Http\Controllers\VehicleController;
 use App\Http\Controllers\WarrantyController;
+use App\Http\Controllers\WholesaleController;
 use App\Http\Controllers\WorkShiftController;
 use App\Support\SessionPayload;
 use Illuminate\Http\Request;
@@ -151,6 +152,8 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
         Route::middleware('feature:customers,admit_vehicle,photo_bookings,retail_pos,cottage_stays')->group(function () {
             Route::get('/customers/outstanding', [CustomerController::class, 'outstanding']);
             Route::get('/customers/{customer}/statement', [CustomerController::class, 'statement']);
+            Route::get('/customers/{customer}/statement/pdf', [CustomerController::class, 'statementPdf']);
+            Route::get('/customers/{customer}/last-prices', [CustomerController::class, 'lastPrices']);
             Route::apiResource('customers', CustomerController::class)->except('destroy');
         });
 
@@ -382,6 +385,13 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
         Route::post('/stock-transfers', [StockTransferController::class, 'store'])->middleware('role:business_owner');
         Route::post('/stock-transfers/{stock_transfer}/receive', [StockTransferController::class, 'receive']);
         Route::delete('/stock-transfers/{stock_transfer}', [StockTransferController::class, 'destroy'])->middleware('role:business_owner');
+
+        Route::get('/wholesale/reorder', [WholesaleController::class, 'reorder'])->middleware('feature:parts_inventory');
+        Route::middleware('role:business_owner')->group(function () {
+            Route::get('/wholesale/partners', [WholesaleController::class, 'partners']);
+            Route::put('/wholesale/partners', [WholesaleController::class, 'syncPartners']);
+            Route::get('/wholesale/profit', [WholesaleController::class, 'profit']);
+        });
 
         Route::prefix('tenant')->middleware('role:business_owner')->group(function () {
             Route::get('/profile', [TenantProfileController::class, 'show']);

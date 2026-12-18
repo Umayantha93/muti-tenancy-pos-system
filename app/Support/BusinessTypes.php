@@ -36,6 +36,8 @@ class BusinessTypes
 
     public const DELIVERY = 'delivery';
 
+    public const WHOLESALE = 'wholesale';
+
     /**
      * @return list<string>
      */
@@ -44,7 +46,7 @@ class BusinessTypes
         return [
             self::GARAGE, self::TYRE, self::DEVICE_REPAIR, self::AC_SERVICE, self::CCTV, self::PAINT,
             self::PHOTOGRAPHY, self::CLOTHING, self::SALON, self::COTTAGE,
-            self::STORE, self::MOBILE_SHOP, self::DELIVERY,
+            self::STORE, self::MOBILE_SHOP, self::DELIVERY, self::WHOLESALE,
         ];
     }
 
@@ -92,6 +94,9 @@ class BusinessTypes
             self::DELIVERY => array_merge([
                 'delivery_orders', 'delivery_lorries', 'delivery_rates',
             ], $shared),
+            self::WHOLESALE => array_merge([
+                'parts_inventory', 'inventory_edit', 'suppliers', 'purchase_orders',
+            ], $shared),
         ];
     }
 
@@ -134,6 +139,7 @@ class BusinessTypes
                 ...$inventoryExtras, 'cash_up', ...$whatsapp,
             ],
             self::DELIVERY => ['cash_up', 'line_discounts', 'line_vat', 'sold_inventory_report', 'bill_profits', ...$whatsapp],
+            self::WHOLESALE => ['line_discounts', 'line_vat', ...$whatsapp],
             default => ['cash_up', 'line_discounts', 'line_vat', 'sold_inventory_report', ...$whatsapp],
         };
     }
@@ -167,6 +173,7 @@ class BusinessTypes
             self::CLOTHING, self::STORE, self::MOBILE_SHOP => 'SALE',
             self::COTTAGE => 'STAY',
             self::DELIVERY => 'DLV',
+            self::WHOLESALE => 'WHL',
             self::DEVICE_REPAIR => 'REP',
             default => 'JOB',
         };
@@ -205,6 +212,7 @@ class BusinessTypes
             'cctv-pro',
             'mobile-pro',
             'haul-pro',
+            'wholesale-pro',
             'Growth',
             'Trial',
             'Custom',
@@ -233,6 +241,7 @@ class BusinessTypes
             self::CCTV => 'cctv-pro',
             self::PAINT => 'paint-pro',
             self::DELIVERY => 'haul-pro',
+            self::WHOLESALE => 'wholesale-pro',
             default => 'garage-pro',
         };
     }
@@ -307,6 +316,10 @@ class BusinessTypes
                 ['value' => 'charge', 'label' => 'Other charge', 'kind' => 'charge'],
                 ['value' => 'discount', 'label' => 'Discount', 'kind' => 'discount'],
             ],
+            self::WHOLESALE => [
+                ['value' => 'part', 'label' => 'Item', 'kind' => 'stock', 'allow_qty' => true],
+                ['value' => 'discount', 'label' => 'Discount', 'kind' => 'discount'],
+            ],
             default => [
                 ['value' => 'labor', 'label' => 'Labor', 'kind' => 'charge', 'allow_qty' => true],
                 ['value' => 'part', 'label' => 'Inventory', 'kind' => 'stock'],
@@ -375,12 +388,34 @@ class BusinessTypes
 
     public static function usesStoreCounter(string $type): bool
     {
-        return in_array($type, [self::STORE, self::MOBILE_SHOP], true);
+        return in_array($type, [self::STORE, self::MOBILE_SHOP, self::WHOLESALE], true);
+    }
+
+    /**
+     * Paint is 250 or below. Wholesale is under 50. Every other business is 5 or below.
+     *
+     * @return array{0: string, 1: int}
+     */
+    public static function lowStockBound(string $type): array
+    {
+        return match (self::normalizeLegacy($type)) {
+            self::WHOLESALE => ['<', 50],
+            self::PAINT => ['<=', 250],
+            default => ['<=', 5],
+        };
+    }
+
+    public static function isLowStock(string $type, float|int|string $qty): bool
+    {
+        [$operator, $bound] = self::lowStockBound($type);
+        $qty = (float) $qty;
+
+        return $operator === '<' ? $qty < $bound : $qty <= $bound;
     }
 
     public static function usesCounterHome(string $type): bool
     {
-        return self::usesStoreCounter($type);
+        return in_array($type, [self::STORE, self::MOBILE_SHOP], true);
     }
 
     public static function usesDeviceJobs(string $type): bool

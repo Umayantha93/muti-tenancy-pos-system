@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['name', 'phone', 'address', 'sms_opt_in', 'is_vip'])]
+#[Fillable(['name', 'phone', 'address', 'sms_opt_in', 'is_vip', 'credit_limit', 'payment_terms_days', 'area'])]
 class Customer extends Model
 {
     use BelongsToTenant;
@@ -17,6 +17,8 @@ class Customer extends Model
         return [
             'sms_opt_in' => 'boolean',
             'is_vip' => 'boolean',
+            'credit_limit' => 'decimal:2',
+            'payment_terms_days' => 'integer',
         ];
     }
 

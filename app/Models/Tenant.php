@@ -124,6 +124,11 @@ class Tenant extends Model
         return $this->hasMany(User::class);
     }
 
+    public function partners(): HasMany
+    {
+        return $this->hasMany(TenantPartner::class);
+    }
+
     public function branches(): HasMany
     {
         return $this->hasMany(Branch::class);
