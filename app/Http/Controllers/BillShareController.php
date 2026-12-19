@@ -30,7 +30,7 @@ class BillShareController extends Controller
                 $photos->where('kind', BillPhoto::KIND_JOB)->orWhereNull('kind');
             })->latest(),
             'videos' => fn ($query) => $query->withoutGlobalScopes()->latest(),
-            'tenant:id,business_name,business_type,logo,address,tin,contact_email,contact_phone,contact_phones,owner_email,owner_phone,owner_phones',
+            'tenant:id,business_name,business_type,logo,address,tin,contact_email,contact_phone,contact_phones,owner_email,owner_phone,owner_phones,advance_payment_percent,bank_name,bank_branch,bank_account_name,bank_account_number',
             'branch:id,name,address,phone,code',
         ]);
 
@@ -40,6 +40,17 @@ class BillShareController extends Controller
         $isGarage = (string) $bill->tenant?->business_type === BusinessTypes::GARAGE;
         $repairNote = $isGarage && $bill->isRepairNote();
         $showTechnicians = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'show_bill_technicians');
+        $showSignatures = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bill_signatures');
+        $showBank = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bank_details');
+        if ($bill->tenant && ! $showSignatures) {
+            $bill->tenant->advance_payment_percent = null;
+        }
+        if ($bill->tenant && ! $showBank) {
+            $bill->tenant->bank_name = null;
+            $bill->tenant->bank_branch = null;
+            $bill->tenant->bank_account_name = null;
+            $bill->tenant->bank_account_number = null;
+        }
         if ($showTechnicians) {
             $bill->load(['items.employee' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'name'])]);
         }
@@ -88,6 +99,8 @@ class BillShareController extends Controller
                 'size_bytes' => $video->size_bytes,
             ])->values(),
             'tenant' => $bill->tenant,
+            'show_bill_signatures' => $showSignatures,
+            'show_bank_details' => $showBank,
             'branch' => $bill->branch,
             'show_shop' => Branch::withoutGlobalScopes()
                 ->where('tenant_id', $bill->tenant_id)
