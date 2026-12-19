@@ -29,6 +29,8 @@ class WholesaleTenantTest extends TestCase
         $this->assertFalse($keys->contains('repair_bills'));
         $this->assertFalse($keys->contains('admit_vehicle'));
         $this->assertFalse($keys->contains('bill_whatsapp'));
+        $this->assertFalse($keys->contains('bill_signatures'));
+        $this->assertFalse($keys->contains('bank_details'));
 
         $partner = TenantPartner::withoutGlobalScopes()->where('tenant_id', $tenant->id)->first();
         $this->assertNotNull($partner);

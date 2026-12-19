@@ -55,7 +55,7 @@ class BusinessTypes
      */
     public static function featureMatrix(): array
     {
-        $shared = ['customers', 'billing', 'bill_sms', 'bill_whatsapp', 'bill_profits', 'line_discounts', 'line_vat', 'employees_management', 'attendance', 'payroll', 'balance_sheet', 'cash_up', 'reports', 'sold_inventory_report'];
+        $shared = ['customers', 'billing', 'bill_sms', 'bill_whatsapp', 'bill_signatures', 'bank_details', 'bill_profits', 'line_discounts', 'line_vat', 'employees_management', 'attendance', 'payroll', 'balance_sheet', 'cash_up', 'reports', 'sold_inventory_report'];
         $inventoryExtras = ['purchase_orders', 'part_fitment'];
 
         $garageFamily = array_merge(['admit_vehicle', 'parts_inventory', 'inventory_edit', 'suppliers', 'warranties', 'job_bookings', 'comeback_repair', ...$inventoryExtras], $shared);
@@ -109,7 +109,7 @@ class BusinessTypes
     {
         $inventoryExtras = ['purchase_orders', 'part_fitment'];
         $bay = ['job_bookings'];
-        $whatsapp = ['bill_whatsapp'];
+        $whatsapp = ['bill_whatsapp', 'bill_signatures', 'bank_details'];
 
         return match ($type) {
             self::STORE => ['repair_bills', 'warranties', ...$inventoryExtras, 'serial_inventory', 'line_discounts', 'line_vat', 'sold_inventory_report', ...$whatsapp],
@@ -529,6 +529,8 @@ class BusinessTypes
             'serial_inventory' => 'parts_inventory',
             'inventory_edit' => 'parts_inventory',
             'bill_whatsapp' => 'billing',
+            'bill_signatures' => 'billing',
+            'bank_details' => 'billing',
             'customer_display' => 'retail_pos',
             'expense_job_split' => 'balance_sheet',
             'finance_report_export' => 'balance_sheet',
@@ -560,6 +562,8 @@ class BusinessTypes
             'inventory_edit' => ['parts_inventory'],
             'station_consumables' => ['parts_inventory'],
             'bill_whatsapp' => ['billing'],
+            'bill_signatures' => ['billing'],
+            'bank_details' => ['billing'],
             'customer_display' => ['retail_pos'],
             'expense_job_split', 'finance_report_export', 'owe_in_register' => ['balance_sheet'],
             default => [],
@@ -622,7 +626,7 @@ class BusinessTypes
             unset($set['customer_display']);
         }
         if (! isset($set['billing'])) {
-            unset($set['bill_whatsapp'], $set['bill_sms'], $set['service_reminders'], $set['job_photos'], $set['job_videos'], $set['job_progress'], $set['job_commissions'], $set['free_service'], $set['comeback_repair'], $set['show_bill_technicians'], $set['line_discounts'], $set['line_vat']);
+            unset($set['bill_whatsapp'], $set['bill_signatures'], $set['bank_details'], $set['bill_sms'], $set['service_reminders'], $set['job_photos'], $set['job_videos'], $set['job_progress'], $set['job_commissions'], $set['free_service'], $set['comeback_repair'], $set['show_bill_technicians'], $set['line_discounts'], $set['line_vat']);
         }
         if (! isset($set['reports'])) {
             unset($set['sold_inventory_report']);
