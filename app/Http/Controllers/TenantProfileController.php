@@ -21,6 +21,12 @@ class TenantProfileController extends Controller
         $tenant = $request->user()->tenant;
         abort_unless($tenant, 404);
 
+        foreach (['advance_payment_percent', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number'] as $field) {
+            if ($request->exists($field) && trim((string) $request->input($field)) === '') {
+                $request->merge([$field => null]);
+            }
+        }
+
         $data = $request->validate([
             'business_name' => ['sometimes', 'string', 'max:255'],
             'owner_name' => ['sometimes', 'string', 'max:255'],
@@ -33,7 +39,32 @@ class TenantProfileController extends Controller
             'bill_prefix' => ['nullable', 'string', 'max:12'],
             'lock_bill_numbers' => ['sometimes', 'boolean'],
             'half_view' => ['sometimes', 'boolean'],
+            'advance_payment_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'bank_name' => ['nullable', 'string', 'max:120'],
+            'bank_branch' => ['nullable', 'string', 'max:120'],
+            'bank_account_name' => ['nullable', 'string', 'max:160'],
+            'bank_account_number' => ['nullable', 'string', 'max:40'],
         ]);
+
+        $signatureFields = ['advance_payment_percent'];
+        $bankFields = ['bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number'];
+        if (collect($signatureFields)->contains(fn (string $key) => array_key_exists($key, $data))
+            && ! $request->user()->canAccessFeature('bill_signatures')) {
+            throw ValidationException::withMessages([
+                'advance_payment_percent' => 'Bill signatures are not enabled for this shop.',
+            ]);
+        }
+        if (collect($bankFields)->contains(fn (string $key) => array_key_exists($key, $data))
+            && ! $request->user()->canAccessFeature('bank_details')) {
+            throw ValidationException::withMessages([
+                'bank_name' => 'Bank details are not enabled for this shop.',
+            ]);
+        }
+        foreach ([...$signatureFields, ...$bankFields] as $field) {
+            if (array_key_exists($field, $data) && ($data[$field] === '' || $data[$field] === null)) {
+                $data[$field] = null;
+            }
+        }
 
         if ($request->hasFile('logo')) {
             if ($tenant->logo) {

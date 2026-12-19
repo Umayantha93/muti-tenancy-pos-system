@@ -60,7 +60,7 @@ class StoreTenantTest extends TestCase
         $this->assertTrue($catalogKeys->contains('repair_bills'));
         $this->assertTrue($catalogKeys->contains('warranties'));
         $this->assertFalse($catalogKeys->contains('admit_vehicle'));
-        $this->assertSame(['purchase_orders', 'part_fitment', 'serial_inventory', 'bill_whatsapp'], $catalog->json('optional'));
+        $this->assertSame(BusinessTypes::optionalFeatures(BusinessTypes::MOBILE_SHOP), $catalog->json('optional'));
 
         $shop = $this->postJson('/api/super-admin/tenants', $this->onboardPayload(
             'Matara Mobile',
@@ -101,7 +101,7 @@ class StoreTenantTest extends TestCase
         $this->assertSame('mobile_shop', $features->json('business_type'));
         $this->assertContains('repair_bills', $features->json('enabled'));
         $this->assertContains('warranties', $features->json('enabled'));
-        $this->assertSame(['purchase_orders', 'part_fitment', 'serial_inventory', 'bill_whatsapp'], $features->json('optional'));
+        $this->assertSame(BusinessTypes::optionalFeatures(BusinessTypes::MOBILE_SHOP), $features->json('optional'));
     }
 
     public function test_store_counter_sale_decrements_stock_and_uses_sale_prefix(): void
