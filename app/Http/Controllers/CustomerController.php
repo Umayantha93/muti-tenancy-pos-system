@@ -63,6 +63,7 @@ class CustomerController extends Controller
     {
         $customer->load([
             'vehicles',
+            'salesRef:id,name,phone',
             'bills' => fn ($query) => $query->with('vehicle')->latest('admission_date')->orderByDesc('id'),
         ])->loadCount(['vehicles', 'bills']);
 
@@ -231,6 +232,33 @@ class CustomerController extends Controller
             'credit_limit' => ['nullable', 'numeric', 'min:0'],
             'payment_terms_days' => ['nullable', 'integer', 'min:0', 'max:365'],
             'area' => ['nullable', 'string', 'max:120'],
+            'code' => ['nullable', 'string', 'max:40'],
+            'sales_ref_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('users', 'id')->where('tenant_id', $request->user()->tenant_id)->where('role', 'sales_ref')],
+            'kyc' => ['nullable', 'array'],
+            'kyc.company_name' => ['nullable', 'string', 'max:255'],
+            'kyc.business_registration_no' => ['nullable', 'string', 'max:80'],
+            'kyc.business_type' => ['nullable', 'string', 'max:40'],
+            'kyc.establishment_since' => ['nullable', 'string', 'max:40'],
+            'kyc.office_address' => ['nullable', 'string', 'max:255'],
+            'kyc.telephone' => ['nullable', 'string', 'max:40'],
+            'kyc.mobile' => ['nullable', 'string', 'max:40'],
+            'kyc.email' => ['nullable', 'string', 'max:255'],
+            'kyc.fax' => ['nullable', 'string', 'max:40'],
+            'kyc.owners' => ['nullable', 'array', 'max:3'],
+            'kyc.owners.*.name' => ['nullable', 'string', 'max:255'],
+            'kyc.owners.*.nic' => ['nullable', 'string', 'max:40'],
+            'kyc.manager_name' => ['nullable', 'string', 'max:255'],
+            'kyc.manager_designation' => ['nullable', 'string', 'max:120'],
+            'kyc.bank_name' => ['nullable', 'string', 'max:120'],
+            'kyc.bank_branch' => ['nullable', 'string', 'max:120'],
+            'kyc.account_no' => ['nullable', 'string', 'max:40'],
+            'kyc.documents' => ['nullable', 'array'],
+            'kyc.documents.brc' => ['sometimes', 'boolean'],
+            'kyc.documents.vat' => ['sometimes', 'boolean'],
+            'kyc.documents.nic' => ['sometimes', 'boolean'],
+            'kyc.documents.forms' => ['sometimes', 'boolean'],
+            'kyc.total_potential' => ['nullable', 'numeric', 'min:0'],
+            'kyc.average_sale_value' => ['nullable', 'numeric', 'min:0'],
         ]);
 
         if (array_key_exists('name', $data) && trim((string) $data['name']) === '') {

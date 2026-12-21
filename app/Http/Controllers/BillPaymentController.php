@@ -16,6 +16,7 @@ class BillPaymentController extends Controller
     public function store(Request $request, Bill $bill, BillCalculator $calculator): JsonResponse
     {
         abort_if($bill->isClosed(), 422, 'Closed bills cannot accept payments.');
+        abort_if($bill->isQuotation(), 422, 'Approve the quotation before taking a payment.');
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'gt:0'],
             'method' => ['required', Rule::in(BillPayment::METHODS)],

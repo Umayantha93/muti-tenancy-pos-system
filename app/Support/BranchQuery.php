@@ -20,7 +20,7 @@ class BranchQuery
 
             return is_numeric($raw) ? (int) $raw : BranchContext::id();
         }
-        if ($user->role === 'staff') {
+        if ($user->isShopFloor()) {
             return BranchContext::id();
         }
 

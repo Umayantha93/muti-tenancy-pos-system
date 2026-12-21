@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Employee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class EmployeeController extends Controller
@@ -58,6 +59,23 @@ class EmployeeController extends Controller
     public function activate(Employee $employee): JsonResponse
     {
         $employee->update(['active' => true]);
+
+        return response()->json($employee->refresh());
+    }
+
+    public function uploadPhoto(Request $request, Employee $employee): JsonResponse
+    {
+        $request->validate([
+            'photo' => ['required', 'image', 'max:5120'],
+        ]);
+
+        if ($employee->photo) {
+            Storage::disk('public')->delete($employee->photo);
+        }
+
+        $employee->update([
+            'photo' => $request->file('photo')->store('employees', 'public'),
+        ]);
 
         return response()->json($employee->refresh());
     }

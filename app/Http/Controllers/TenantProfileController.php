@@ -46,12 +46,12 @@ class TenantProfileController extends Controller
             'bank_account_number' => ['nullable', 'string', 'max:40'],
         ]);
 
-        $signatureFields = ['advance_payment_percent'];
+        $advanceFields = ['advance_payment_percent'];
         $bankFields = ['bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number'];
-        if (collect($signatureFields)->contains(fn (string $key) => array_key_exists($key, $data))
-            && ! $request->user()->canAccessFeature('bill_signatures')) {
+        if (collect($advanceFields)->contains(fn (string $key) => array_key_exists($key, $data))
+            && ! $request->user()->canAccessFeature('advance_payment')) {
             throw ValidationException::withMessages([
-                'advance_payment_percent' => 'Bill signatures are not enabled for this shop.',
+                'advance_payment_percent' => 'Advance payment is not enabled for this shop.',
             ]);
         }
         if (collect($bankFields)->contains(fn (string $key) => array_key_exists($key, $data))
@@ -60,7 +60,7 @@ class TenantProfileController extends Controller
                 'bank_name' => 'Bank details are not enabled for this shop.',
             ]);
         }
-        foreach ([...$signatureFields, ...$bankFields] as $field) {
+        foreach ([...$advanceFields, ...$bankFields] as $field) {
             if (array_key_exists($field, $data) && ($data[$field] === '' || $data[$field] === null)) {
                 $data[$field] = null;
             }
