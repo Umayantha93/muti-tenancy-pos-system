@@ -25,6 +25,8 @@ class EmployeePayment extends Model
 
     public const KIND_COMMISSION = 'commission';
 
+    public const KIND_MONTHLY_SALARY = 'monthly_salary';
+
     protected function casts(): array
     {
         return [

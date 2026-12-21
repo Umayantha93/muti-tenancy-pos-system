@@ -29,6 +29,7 @@ class WholesaleTenantTest extends TestCase
         $this->assertFalse($keys->contains('repair_bills'));
         $this->assertFalse($keys->contains('admit_vehicle'));
         $this->assertFalse($keys->contains('bill_whatsapp'));
+        $this->assertFalse($keys->contains('advance_payment'));
         $this->assertFalse($keys->contains('bill_signatures'));
         $this->assertFalse($keys->contains('bank_details'));
 
@@ -83,7 +84,7 @@ class WholesaleTenantTest extends TestCase
         ])->assertCreated();
 
         $this->assertSame('WHL-', substr($sale->json('bill.bill_number'), 0, 4));
-        $this->assertSame('owe_in', $sale->json('bill.status'));
+        $this->assertSame('open', $sale->json('bill.status'));
         $this->assertSame(now()->addDays(14)->toDateString(), $sale->json('bill.owe_in_due_date'));
         $this->assertEquals(9, $part->fresh()->stock_qty);
 
@@ -120,7 +121,7 @@ class WholesaleTenantTest extends TestCase
             'payment_amount' => 0,
             'override_credit_limit' => true,
             'items' => [['part_id' => $part->id, 'quantity' => 1]],
-        ])->assertCreated()->assertJsonPath('bill.status', 'owe_in');
+        ])->assertCreated()->assertJsonPath('bill.status', 'open');
         $this->assertEquals(8, $part->fresh()->stock_qty);
     }
 

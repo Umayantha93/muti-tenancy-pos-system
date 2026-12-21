@@ -30,7 +30,7 @@ class BillController extends Controller
     {
         $data = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
-            'status' => ['nullable', Rule::in(['open', 'partially_paid', 'paid', 'closed', 'owe_in', 'cheque'])],
+            'status' => ['nullable', Rule::in(['open', 'partially_paid', 'paid', 'closed', 'owe_in', 'cheque', 'quotation', 'rejected'])],
             'closed_kind' => ['nullable', Rule::in(['free', 'refunded'])],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
@@ -65,7 +65,7 @@ class BillController extends Controller
                 abort_unless($employeeId, 422, 'This login is not linked to a team member.');
                 $query->whereHas('employees', fn ($employees) => $employees->where('employees.id', $employeeId));
             })
-            ->when($request->boolean('open_only'), fn ($query) => $query->whereIn('status', ['open', 'partially_paid', 'owe_in']))
+            ->when($request->boolean('open_only'), fn ($query) => $query->whereIn('status', ['open', 'partially_paid', 'owe_in', 'quotation', 'rejected']))
             ->when(! empty($data['search']), function ($query) use ($data) {
                 $search = '%'.$data['search'].'%';
                 $query->where(fn ($nested) => $nested->where('bill_number', 'like', $search)
@@ -78,6 +78,8 @@ class BillController extends Controller
             ->queued()
             ->tap(fn ($query) => BranchQuery::constrain($query))
             ->paginate($data['per_page'] ?? 15);
+
+        $bills->getCollection()->each->hideRejectionCommentUnlessVisible($request->user());
 
         return $this->moneyJson($bills);
     }
@@ -446,7 +448,7 @@ class BillController extends Controller
     {
         $bill->ensureShareToken();
 
-        return $this->moneyJson($bill->load([
+        $bill->load([
             'customer',
             'vehicle',
             'serviceVehicleClass:id,name',
@@ -456,15 +458,26 @@ class BillController extends Controller
             'refunds.items.billItem',
             'refunds.creator:id,name',
             'creator',
+            'salesRef:id,name,phone',
+            'returnInvoices.items.billItem',
             'employees:id,name,position,commission_percent',
             'branch:id,name,code,address,phone',
-        ]));
+        ]);
+
+        $type = BusinessTypes::normalizeLegacy((string) (request()->user()?->tenant?->business_type ?? ''));
+        if ($type === BusinessTypes::WHOLESALE) {
+            \App\Support\WholesaleBillView::attach($bill);
+        }
+
+        $bill->hideRejectionCommentUnlessVisible(request()->user());
+
+        return $this->moneyJson($bill);
     }
 
     public function update(Request $request, Bill $bill): JsonResponse
     {
         $data = $request->validate([
-            'status' => ['sometimes', Rule::in(['open', 'partially_paid', 'paid', 'closed', 'owe_in'])],
+            'status' => ['sometimes', Rule::in(['open', 'partially_paid', 'paid', 'closed', 'owe_in', 'quotation', 'rejected'])],
             'notes' => ['nullable', 'string'],
             'internal_notes' => ['nullable', 'string'],
             'additional_note_color' => ['nullable', Rule::in(['blue', 'red'])],
@@ -722,6 +735,7 @@ class BillController extends Controller
     public function oweIn(Request $request, Bill $bill): JsonResponse
     {
         abort_if($bill->isClosed(), 422, 'Closed bills cannot be marked owe in.');
+        abort_if($bill->isQuotation(), 422, 'Approve the quotation before putting this sale on credit.');
         abort_if($bill->isOweIn(), 422, 'This bill is already on owe in.');
         abort_if($this->isPaidBill($bill), 422, 'This bill is fully paid. Close it instead.');
         abort_if((float) $bill->subtotal <= 0, 422, 'Add charges before marking this bill owe in.');

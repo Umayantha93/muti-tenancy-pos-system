@@ -4,18 +4,21 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
-    'name', 'nic', 'phone', 'position', 'base_salary', 'pay_type', 'daily_rate', 'commission_percent', 'overtime_hourly_rate', 'fingerprint_id',
+    'name', 'nic', 'phone', 'position', 'photo', 'base_salary', 'pay_type', 'daily_rate', 'commission_percent', 'overtime_hourly_rate', 'fingerprint_id',
     'active', 'epf_enabled', 'paid_leave_days_per_year', 'allowances', 'default_shift_id', 'home_branch_id',
 ])]
 class Employee extends Model
 {
     use BelongsToTenant;
+
+    protected $appends = ['photo_url'];
 
     protected static function booted(): void
     {
@@ -36,6 +39,11 @@ class Employee extends Model
             'commission_percent' => 'decimal:2',
             'allowances' => 'array',
         ];
+    }
+
+    protected function photoUrl(): Attribute
+    {
+        return Attribute::get(fn () => $this->photo ? 'storage/'.$this->photo : null);
     }
 
     public function user(): HasMany
@@ -83,5 +91,10 @@ class Employee extends Model
         return $this->belongsToMany(Bill::class, 'bill_employees')
             ->withPivot(['commission_amount', 'commission_deducted_at', 'employee_payment_id'])
             ->withTimestamps();
+    }
+
+    public function monthSalaries(): HasMany
+    {
+        return $this->hasMany(EmployeeMonthSalary::class);
     }
 }

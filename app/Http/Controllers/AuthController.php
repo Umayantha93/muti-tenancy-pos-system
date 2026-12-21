@@ -35,11 +35,11 @@ class AuthController extends Controller
         }
 
         if ($user->tenant_id) {
-            $active = $user->role === 'staff'
+            $active = $user->isShopFloor()
                 ? ($user->home_branch_id ?: Branch::defaultIdFor($user->tenant_id))
                 : ($user->last_branch_id ?: Branch::defaultIdFor($user->tenant_id));
             if ($active) {
-                BranchContext::set((int) $active, locked: $user->role === 'staff');
+                BranchContext::set((int) $active, locked: $user->isShopFloor());
             }
         }
 

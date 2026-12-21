@@ -27,13 +27,17 @@ class BillCalculator
         $vatAmount = $waived ? 0.0 : round($taxable * ($vatRate / 100), 2) + $lineVat;
         $ssclAmount = $waived ? 0.0 : round($taxable * ($ssclRate / 100), 2);
         $netBill = $waived ? 0.0 : $taxable + $vatAmount + $ssclAmount;
-        $balanceDue = max(0, $netBill - $amountPaid);
-        $customerBalance = max(0, $amountPaid - $netBill);
+        $returns = (float) ($bill->amount_returned ?? 0);
+        $settled = $amountPaid + $returns;
+        $balanceDue = max(0, $netBill - $settled);
+        $customerBalance = max(0, $settled - $netBill);
 
         $wasOweIn = $bill->status === 'owe_in';
         $fullyPaid = $netBill > 0 && $balanceDue <= 0;
         $status = match (true) {
             $bill->status === 'closed' => 'closed',
+            $bill->status === 'quotation' => 'quotation',
+            $bill->status === 'rejected' => 'rejected',
             $wasOweIn && $fullyPaid => 'closed',
             $wasOweIn => 'owe_in',
             $fullyPaid => 'paid',

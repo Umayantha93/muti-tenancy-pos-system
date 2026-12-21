@@ -41,7 +41,7 @@ class BranchInventory
             ->value('qty') ?? 0);
     }
 
-    public static function takePart(Part $part, float|int $quantity, ?int $branchId = null): void
+    public static function takePart(Part $part, float|int $quantity, ?int $branchId = null, bool $allowShort = false): void
     {
         $quantity = self::qty($quantity);
         if ($quantity <= 0) {
@@ -53,7 +53,7 @@ class BranchInventory
         self::$mutating = true;
         try {
             $row = self::lockPartRow($part, $branchId);
-            if (self::qty($row->qty) + 0.0001 < $quantity) {
+            if (! $allowShort && self::qty($row->qty) + 0.0001 < $quantity) {
                 throw ValidationException::withMessages(['quantity' => ['Insufficient stock for this part at this shop.']]);
             }
             $row->decrement('qty', $quantity);

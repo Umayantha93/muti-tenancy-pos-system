@@ -45,6 +45,9 @@ class PartSaleController extends Controller
             'discount' => ['nullable', 'numeric', 'min:0'],
             'on_credit' => ['sometimes', 'boolean'],
             'override_credit_limit' => ['sometimes', 'boolean'],
+            'quotation_date' => ['nullable', 'date'],
+            'delivery_date' => ['nullable', 'date'],
+            'sales_ref_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('tenant_id', $request->user()->tenant_id)],
             'items' => ['required', 'array', 'min:1'],
             'items.*.part_id' => ['required', Rule::exists('parts', 'id')->where('tenant_id', $request->user()->tenant_id)],
             'items.*.quantity' => ['required', 'numeric', 'gt:0'],
@@ -58,7 +61,26 @@ class PartSaleController extends Controller
 
         $sale = DB::transaction(function () use ($data, $request, $calculator) {
             $type = BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? BusinessTypes::GARAGE));
+            $wholesale = $type === BusinessTypes::WHOLESALE;
+            $salesRefBill = $request->user()->isSalesRef();
             $onCredit = ! empty($data['on_credit']);
+            if ($salesRefBill) {
+                if (! $wholesale) {
+                    throw ValidationException::withMessages([
+                        'sales_ref' => ['Sales refs can bill only for wholesale companies.'],
+                    ]);
+                }
+                if ($onCredit || (float) ($data['payment_amount'] ?? 0) > 0) {
+                    throw ValidationException::withMessages([
+                        'on_credit' => ['A sales ref bill stays a quotation until the company approves it. It cannot be paid or put on credit yet.'],
+                    ]);
+                }
+                if (empty($data['customer_id'])) {
+                    throw ValidationException::withMessages([
+                        'customer_id' => ['Choose a customer before saving a quotation.'],
+                    ]);
+                }
+            }
             if (! empty($data['customer_id'])) {
                 $customer = Customer::query()->findOrFail($data['customer_id']);
                 if (! empty($data['customer_name'])) {
@@ -92,9 +114,15 @@ class PartSaleController extends Controller
                 }
             }
 
+            $quotationDate = $data['quotation_date'] ?? today()->toDateString();
+            $deliveryDate = $data['delivery_date'] ?? $quotationDate;
+            $salesRefId = $salesRefBill
+                ? $request->user()->id
+                : ($data['sales_ref_id'] ?? $customer->sales_ref_id);
+
             $sale = PartSale::create([
                 'customer_id' => $customer->id,
-                'status' => 'completed',
+                'status' => $salesRefBill ? 'quotation' : 'completed',
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $request->user()->id,
             ]);
@@ -103,7 +131,11 @@ class PartSaleController extends Controller
                 'bill_number' => $request->user()->tenant?->claimNextBillNumber()
                     ?? (BusinessTypes::billPrefix($type).'-'.now()->format('Ymd').'-'.strtoupper(str()->random(6))),
                 'customer_id' => $customer->id,
-                'admission_date' => today(),
+                'admission_date' => $wholesale ? $deliveryDate : today(),
+                'quotation_date' => $wholesale ? $quotationDate : null,
+                'delivery_date' => $wholesale ? $deliveryDate : null,
+                'sales_ref_id' => $wholesale ? $salesRefId : null,
+                'status' => $salesRefBill ? 'quotation' : 'open',
                 'notes' => $data['notes'] ?? null,
                 'job_kind' => Bill::JOB_KIND_PARTS_SALE,
                 'source_type' => PartSale::class,
@@ -163,8 +195,10 @@ class PartSaleController extends Controller
                     ]);
                     $item ??= $created;
                 }
-                $part->takeStock($qty);
-                if ($serials !== [] && $item) {
+                if (! $salesRefBill) {
+                    $part->takeStock($qty, null, $wholesale);
+                }
+                if ($serials !== [] && $item && ! $salesRefBill) {
                     PartSerials::sell($part, $serials, $item);
                 }
             }
@@ -182,6 +216,13 @@ class PartSaleController extends Controller
             }
 
             $calculator->recalculate($bill);
+
+            if ($salesRefBill) {
+                $bill->update(['status' => 'quotation']);
+                $sale->update(['bill_id' => $bill->id]);
+
+                return $sale->load(['customer', 'bill.items.part', 'bill.payments', 'bill.salesRef:id,name,phone']);
+            }
 
             $payAmount = $onCredit
                 ? (isset($data['payment_amount']) ? (float) $data['payment_amount'] : 0.0)
@@ -205,16 +246,17 @@ class PartSaleController extends Controller
                 $this->guardCreditLimit($request, $customer, $bill);
                 if ((float) $bill->balance_due > 0) {
                     $terms = max(0, (int) ($customer->payment_terms_days ?? 30));
+                    $from = $wholesale ? ($bill->delivery_date ?? $bill->admission_date ?? today()) : today();
                     $bill->update([
-                        'status' => 'owe_in',
-                        'owe_in_due_date' => today()->addDays($terms)->toDateString(),
+                        'status' => 'open',
+                        'owe_in_due_date' => $from->copy()->addDays($terms)->toDateString(),
                     ]);
                 }
             }
 
             $sale->update(['bill_id' => $bill->id]);
 
-            return $sale->load(['customer', 'bill.items.part', 'bill.payments']);
+            return $sale->load(['customer', 'bill.items.part', 'bill.payments', 'bill.salesRef:id,name,phone']);
         });
 
         return $this->moneyJson($sale, 201);
@@ -222,7 +264,7 @@ class PartSaleController extends Controller
 
     public function show(PartSale $sale): JsonResponse
     {
-        return $this->moneyJson($sale->load(['customer', 'bill.items.part', 'bill.payments', 'creator']));
+        return $this->moneyJson($sale->load(['customer', 'bill.items.part', 'bill.payments', 'creator', 'bill.salesRef:id,name,phone']));
     }
 
     private function guardCreditLimit(Request $request, Customer $customer, Bill $bill): void

@@ -323,7 +323,7 @@ class BillItemController extends Controller
 
             foreach ($lines as $line) {
                 abort_if($line->commission_amount !== null, 422, 'This line is already included in a deducted commission.');
-                if ($line->part_id) {
+                if ($line->part_id && ! $bill->isQuotation()) {
                     $line->part?->returnStock((float) $line->quantity, $bill->branch_id);
                 }
                 if ($line->purchase_expense_id) {
@@ -654,7 +654,8 @@ class BillItemController extends Controller
             $available = $stock !== null && array_key_exists($part->id, $stock->qty)
                 ? (float) $stock->qty[$part->id]
                 : BranchInventory::partQty($part->id, $bill->branch_id);
-            if ($available < $quantity) {
+            $wholesale = BusinessTypes::normalizeLegacy((string) ($request->user()?->tenant?->business_type ?? '')) === BusinessTypes::WHOLESALE;
+            if (! $wholesale && $available < $quantity) {
                 throw ValidationException::withMessages(['quantity' => ['Insufficient stock for this part at this shop.']]);
             }
         }
@@ -744,7 +745,10 @@ class BillItemController extends Controller
             ]);
             $item ??= $created;
         }
-        $part?->takeStock((float) $quantity, $bill->branch_id);
+        if (! $bill->isQuotation()) {
+            $wholesale = BusinessTypes::normalizeLegacy((string) (request()->user()?->tenant?->business_type ?? '')) === BusinessTypes::WHOLESALE;
+            $part?->takeStock((float) $quantity, $bill->branch_id, $wholesale);
+        }
         if ($stock !== null && $part) {
             $stock->qty[$part->id] = (float) ($stock->qty[$part->id] ?? 0) - (float) $quantity;
         }

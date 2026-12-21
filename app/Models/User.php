@@ -15,7 +15,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
-#[Fillable(['tenant_id', 'employee_id', 'home_branch_id', 'last_branch_id', 'name', 'email', 'password', 'role', 'status', 'locale', 'is_secondary_view'])]
+#[Fillable(['tenant_id', 'employee_id', 'home_branch_id', 'last_branch_id', 'name', 'phone', 'email', 'password', 'role', 'status', 'locale', 'is_secondary_view'])]
 #[Hidden(['password', 'remember_token', 'is_secondary_view'])]
 class User extends Authenticatable
 {
@@ -32,7 +32,7 @@ class User extends Authenticatable
             if ($default && ! $user->last_branch_id) {
                 $user->last_branch_id = $default;
             }
-            if ($default && $user->role === 'staff' && ! $user->home_branch_id) {
+            if ($default && $user->isShopFloor() && ! $user->home_branch_id) {
                 $user->home_branch_id = $default;
             }
         });
@@ -71,6 +71,16 @@ class User extends Authenticatable
     public function usesSecondaryFinancialView(): bool
     {
         return (bool) $this->is_secondary_view && (bool) $this->tenant?->dual_financial_view_enabled;
+    }
+
+    public function isShopFloor(): bool
+    {
+        return in_array($this->role, ['staff', 'sales_ref'], true);
+    }
+
+    public function isSalesRef(): bool
+    {
+        return $this->role === 'sales_ref';
     }
 
     public function canAccessFeature(string $key): bool
