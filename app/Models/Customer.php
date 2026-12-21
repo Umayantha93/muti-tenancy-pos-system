@@ -5,9 +5,10 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['name', 'phone', 'address', 'sms_opt_in', 'is_vip', 'credit_limit', 'payment_terms_days', 'area'])]
+#[Fillable(['name', 'code', 'phone', 'address', 'sms_opt_in', 'is_vip', 'credit_limit', 'payment_terms_days', 'area', 'sales_ref_id', 'kyc'])]
 class Customer extends Model
 {
     use BelongsToTenant;
@@ -19,7 +20,13 @@ class Customer extends Model
             'is_vip' => 'boolean',
             'credit_limit' => 'decimal:2',
             'payment_terms_days' => 'integer',
+            'kyc' => 'array',
         ];
+    }
+
+    public function salesRef(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'sales_ref_id');
     }
 
     public static function resolveFromIntake(?string $name, ?string $phone, ?string $address = null): self

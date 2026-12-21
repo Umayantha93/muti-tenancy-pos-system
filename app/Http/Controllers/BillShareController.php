@@ -19,7 +19,8 @@ class BillShareController extends Controller
     public function show(string $token): JsonResponse
     {
         $bill = $this->resolveBill($token, [
-            'customer' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'name', 'phone', 'address']),
+            'customer' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'name', 'phone', 'address', 'area', 'code']),
+            'salesRef' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'name', 'phone']),
             'vehicle' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'tenant_id', 'number_plate', 'make', 'model', 'chassis_number', 'imei', 'tyre_size', 'axle', 'fault_description', 'asset_kind', 'appliance_type']),
             'items' => fn ($query) => $query->withoutGlobalScopes()->select([
                 'id', 'bill_id', 'type', 'description', 'included_services', 'quantity', 'unit_price', 'line_discount', 'line_total', 'is_free',
@@ -41,8 +42,9 @@ class BillShareController extends Controller
         $repairNote = $isGarage && $bill->isRepairNote();
         $showTechnicians = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'show_bill_technicians');
         $showSignatures = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bill_signatures');
+        $showAdvance = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'advance_payment');
         $showBank = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bank_details');
-        if ($bill->tenant && ! $showSignatures) {
+        if ($bill->tenant && ! $showAdvance) {
             $bill->tenant->advance_payment_percent = null;
         }
         if ($bill->tenant && ! $showBank) {
@@ -58,6 +60,10 @@ class BillShareController extends Controller
         return response()->json([
             'bill_number' => $bill->bill_number,
             'admission_date' => $bill->admission_date?->format('Y-m-d'),
+            'quotation_date' => $bill->quotation_date?->format('Y-m-d'),
+            'delivery_date' => $bill->delivery_date?->format('Y-m-d'),
+            'sales_ref' => $bill->salesRef,
+            'customer_outstanding' => $this->customerOutstanding($bill),
             'status' => $bill->status,
             'is_free' => (bool) $bill->is_free,
             'is_comeback' => (bool) $bill->is_comeback,
@@ -100,6 +106,7 @@ class BillShareController extends Controller
             ])->values(),
             'tenant' => $bill->tenant,
             'show_bill_signatures' => $showSignatures,
+            'show_advance_payment' => $showAdvance,
             'show_bank_details' => $showBank,
             'branch' => $bill->branch,
             'show_shop' => Branch::withoutGlobalScopes()
@@ -134,6 +141,37 @@ class BillShareController extends Controller
     /**
      * @param  array<int|string, mixed>  $with
      */
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function customerOutstanding(Bill $bill): array
+    {
+        if (! $bill->customer_id) {
+            return [];
+        }
+
+        return Bill::withoutGlobalScopes()
+            ->where('customer_id', $bill->customer_id)
+            ->where('balance_due', '>', 0)
+            ->whereNotIn('status', ['quotation', 'rejected'])
+            ->orderBy('admission_date')
+            ->orderBy('id')
+            ->get(['id', 'bill_number', 'admission_date', 'owe_in_due_date', 'subtotal', 'amount_paid', 'amount_returned', 'balance_due', 'status'])
+            ->map(fn (Bill $row) => [
+                'id' => $row->id,
+                'bill_number' => $row->bill_number,
+                'date' => $row->admission_date?->toDateString(),
+                'due_date' => $row->owe_in_due_date?->toDateString(),
+                'amount' => round((float) $row->subtotal, 2),
+                'paid' => round((float) $row->amount_paid, 2),
+                'returned' => round((float) $row->amount_returned, 2),
+                'balance_due' => round((float) $row->balance_due, 2),
+                'status' => $row->status,
+            ])
+            ->values()
+            ->all();
+    }
+
     private function resolveBill(string $token, array $with = []): Bill
     {
         $token = Bill::normalizeShareToken($token);

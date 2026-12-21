@@ -14,7 +14,7 @@ trait StampsBranch
     {
         static::addGlobalScope('branch', function (Builder $builder): void {
             $user = Auth::user();
-            if (! $user || $user->role !== 'staff') {
+            if (! $user || ! $user->isShopFloor()) {
                 return;
             }
             $branchId = BranchContext::id();

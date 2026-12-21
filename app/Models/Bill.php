@@ -46,6 +46,14 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
     'is_comeback',
     'free_reason',
     'owe_in_due_date',
+    'quotation_date',
+    'delivery_date',
+    'sales_ref_id',
+    'approved_at',
+    'approved_by',
+    'rejected_at',
+    'rejected_by',
+    'rejection_comment',
     'closed_at',
     'subtotal',
     'vat_rate',
@@ -55,6 +63,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
     'total_deductions',
     'amount_paid',
     'amount_refunded',
+    'amount_returned',
     'balance_due',
     'customer_balance',
     'created_by',
@@ -109,9 +118,13 @@ class Bill extends Model
     {
         return [
             'admission_date' => 'date:Y-m-d',
+            'quotation_date' => 'date:Y-m-d',
+            'delivery_date' => 'date:Y-m-d',
             'next_service_due_on' => 'date:Y-m-d',
             'service_reminder_sent_at' => 'datetime',
             'owe_in_due_date' => 'date:Y-m-d',
+            'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'closed_at' => 'datetime',
             'warranty_months' => 'integer',
             'warranty_starts_on' => 'date:Y-m-d',
@@ -127,6 +140,7 @@ class Bill extends Model
             'total_deductions' => 'decimal:2',
             'amount_paid' => 'decimal:2',
             'amount_refunded' => 'decimal:2',
+            'amount_returned' => 'decimal:2',
             'balance_due' => 'decimal:2',
             'customer_balance' => 'decimal:2',
         ];
@@ -209,6 +223,16 @@ class Bill extends Model
     public function refunds(): HasMany
     {
         return $this->hasMany(BillRefund::class)->latest('refunded_at')->latest('id');
+    }
+
+    public function returnInvoices(): HasMany
+    {
+        return $this->hasMany(WholesaleReturnInvoice::class)->latest('returned_at')->latest('id');
+    }
+
+    public function salesRef(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'sales_ref_id');
     }
 
     public function videos(): HasMany
@@ -323,6 +347,37 @@ class Bill extends Model
         return $this->status === 'owe_in';
     }
 
+    public function isQuotation(): bool
+    {
+        return in_array($this->status, ['quotation', 'rejected'], true);
+    }
+
+    public function isRejected(): bool
+    {
+        return $this->status === 'rejected';
+    }
+
+    public function canSeeRejectionComment(?\App\Models\User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+        if ($user->role === 'business_owner') {
+            return true;
+        }
+
+        return $user->isSalesRef() && (int) $this->sales_ref_id === (int) $user->id;
+    }
+
+    public function hideRejectionCommentUnlessVisible(?\App\Models\User $user): self
+    {
+        if (! $this->canSeeRejectionComment($user)) {
+            $this->makeHidden(['rejection_comment', 'rejected_by']);
+        }
+
+        return $this;
+    }
+
     public function isLockedForEdits(): bool
     {
         return in_array($this->status, ['closed', 'owe_in'], true);
@@ -330,7 +385,7 @@ class Bill extends Model
 
     public function acceptsPayments(): bool
     {
-        return $this->status !== 'closed';
+        return ! in_array($this->status, ['closed', 'quotation', 'rejected'], true);
     }
 
     public function isOweInUrgent(?int $withinDays = 3): bool
@@ -363,12 +418,13 @@ class Bill extends Model
                           AND {$payments}.cheque_date = ?
                     ) THEN 0
                     WHEN status = 'owe_in' AND owe_in_due_date IS NOT NULL AND owe_in_due_date <= ? THEN 1
-                    WHEN status = 'open' THEN 2
-                    WHEN status = 'partially_paid' THEN 3
-                    WHEN status = 'owe_in' THEN 4
-                    WHEN status = 'paid' THEN 5
-                    WHEN status = 'closed' THEN 6
-                    ELSE 7
+                    WHEN status IN ('quotation', 'rejected') THEN 2
+                    WHEN status = 'open' THEN 3
+                    WHEN status = 'partially_paid' THEN 4
+                    WHEN status = 'owe_in' THEN 5
+                    WHEN status = 'paid' THEN 6
+                    WHEN status = 'closed' THEN 7
+                    ELSE 8
                 END
             ", [BillPayment::CHEQUE_PENDING, $today, $soon])
             ->orderByRaw("CASE WHEN status = 'owe_in' THEN owe_in_due_date ELSE '9999-12-31' END")

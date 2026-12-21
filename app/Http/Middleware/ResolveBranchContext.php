@@ -24,7 +24,7 @@ class ResolveBranchContext
         $header = $request->header('X-Branch-Id');
         $requested = is_numeric($header) ? (int) $header : null;
 
-        if ($user->role === 'staff') {
+        if ($user->isShopFloor()) {
             $home = $user->home_branch_id ?: $defaultId;
             if ($requested && $home && $requested !== (int) $home && $request->isMethodSafe() === false) {
                 abort(403, 'Staff can only work in their assigned shop.');

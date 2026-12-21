@@ -132,9 +132,9 @@ class Part extends Model
         ])->saveQuietly();
     }
 
-    public function takeStock(float|int $quantity, ?int $branchId = null): void
+    public function takeStock(float|int $quantity, ?int $branchId = null, bool $allowShort = false): void
     {
-        BranchInventory::takePart($this, $quantity, $branchId);
+        BranchInventory::takePart($this, $quantity, $branchId, $allowShort);
     }
 
     public function returnStock(float|int $quantity, ?int $branchId = null): void

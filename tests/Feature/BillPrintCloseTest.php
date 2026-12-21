@@ -30,12 +30,15 @@ class BillPrintCloseTest extends TestCase
         ])->assertCreated()->json('id');
 
         $catalog = $this->getJson('/api/super-admin/feature-catalog?business_type=wholesale')->assertOk();
+        $this->assertContains('advance_payment', $catalog->json('optional'));
         $this->assertContains('bill_signatures', $catalog->json('optional'));
         $this->assertContains('bank_details', $catalog->json('optional'));
+        $this->assertSame('billing', $catalog->json('nested.advance_payment'));
         $this->assertSame('billing', $catalog->json('nested.bill_signatures'));
         $this->assertSame('billing', $catalog->json('nested.bank_details'));
 
         $enabled = collect($this->getJson('/api/super-admin/tenants/'.$tenantId.'/features')->json('enabled'));
+        $this->assertFalse($enabled->contains('advance_payment'));
         $this->assertFalse($enabled->contains('bill_signatures'));
         $this->assertFalse($enabled->contains('bank_details'));
 
@@ -51,7 +54,7 @@ class BillPrintCloseTest extends TestCase
         ])->assertStatus(422);
 
         $tenant = $owner->tenant;
-        foreach (['bill_signatures', 'bank_details'] as $key) {
+        foreach (['advance_payment', 'bill_signatures', 'bank_details'] as $key) {
             $feature = Feature::query()->where('key', $key)->firstOrFail();
             $tenant->features()->syncWithoutDetaching([$feature->id => ['is_enabled' => true]]);
         }
@@ -91,6 +94,7 @@ class BillPrintCloseTest extends TestCase
         $this->getJson('/api/bills/shared/'.$token)
             ->assertOk()
             ->assertJsonPath('show_bill_signatures', true)
+            ->assertJsonPath('show_advance_payment', true)
             ->assertJsonPath('show_bank_details', true)
             ->assertJsonPath('tenant.advance_payment_percent', '30.00')
             ->assertJsonPath('tenant.bank_account_number', '1234567890');
@@ -101,8 +105,21 @@ class BillPrintCloseTest extends TestCase
         $this->getJson('/api/bills/shared/'.$token)
             ->assertOk()
             ->assertJsonPath('show_bill_signatures', true)
+            ->assertJsonPath('show_advance_payment', true)
             ->assertJsonPath('show_bank_details', false)
             ->assertJsonPath('tenant.advance_payment_percent', '30.00')
             ->assertJsonPath('tenant.bank_account_number', null);
+
+        $advance = Feature::query()->where('key', 'advance_payment')->firstOrFail();
+        $tenant->features()->updateExistingPivot($advance->id, ['is_enabled' => false]);
+
+        $this->post('/api/tenant/profile', [
+            'advance_payment_percent' => 40,
+        ])->assertStatus(422);
+
+        $this->getJson('/api/bills/shared/'.$token)
+            ->assertOk()
+            ->assertJsonPath('show_advance_payment', false)
+            ->assertJsonPath('tenant.advance_payment_percent', null);
     }
 }

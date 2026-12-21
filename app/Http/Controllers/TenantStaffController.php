@@ -6,6 +6,7 @@ use App\Models\Feature;
 use App\Models\User;
 use App\Services\ImprovmxMailService;
 use App\Support\BusinessTypes;
+use App\Support\SalesRefTeam;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -15,7 +16,7 @@ class TenantStaffController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        return response()->json(User::where('tenant_id', $request->user()->tenant_id)->where('role', 'staff')->with(['permissions', 'employee', 'homeBranch'])->get());
+        return response()->json(User::where('tenant_id', $request->user()->tenant_id)->whereIn('role', ['staff', 'sales_ref'])->with(['permissions', 'employee', 'homeBranch'])->get());
     }
 
     public function store(Request $request): JsonResponse
@@ -28,12 +29,20 @@ class TenantStaffController extends Controller
         }
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'phone' => ['nullable', 'regex:/^[0-9+() -]{7,20}$/'],
             'email' => ['required', 'email', 'unique:users,email'],
             'password' => ['required', 'min:8'],
+            'role' => ['nullable', Rule::in(['staff', 'sales_ref'])],
             'employee_id' => ['nullable', Rule::exists('employees', 'id')->where('tenant_id', $request->user()->tenant_id)],
             'home_branch_id' => ['nullable', Rule::exists('branches', 'id')->where('tenant_id', $request->user()->tenant_id)],
             'preset' => ['nullable', Rule::in(['custom', 'shop_floor'])],
         ]);
+        $role = $data['role'] ?? 'staff';
+        if ($role === 'sales_ref') {
+            $type = \App\Support\BusinessTypes::normalizeLegacy((string) ($request->user()->tenant?->business_type ?? ''));
+            abort_unless($type === \App\Support\BusinessTypes::WHOLESALE, 422, 'Sales refs are for wholesale companies.');
+            abort_if(empty($data['phone']), 422, 'A sales ref needs a phone number.');
+        }
         abort_if(
             ! empty($data['employee_id']) && User::where('employee_id', $data['employee_id'])->exists(),
             422,
@@ -41,16 +50,20 @@ class TenantStaffController extends Controller
         );
         $user = User::create([
             'name' => $data['name'],
+            'phone' => $data['phone'] ?? null,
             'email' => $data['email'],
             'password' => Hash::make($data['password']),
             'tenant_id' => $request->user()->tenant_id,
             'employee_id' => $data['employee_id'] ?? null,
             'home_branch_id' => $data['home_branch_id'] ?? null,
-            'role' => 'staff',
+            'role' => $role,
             'status' => 'active',
         ]);
-        if (($data['preset'] ?? 'custom') === 'shop_floor') {
-            $keys = ['billing', 'parts_inventory'];
+        if ($role === 'sales_ref') {
+            SalesRefTeam::ensure($user);
+        }
+        if ($role === 'sales_ref' || ($data['preset'] ?? 'custom') === 'shop_floor') {
+            $keys = $role === 'sales_ref' ? ['billing', 'parts_inventory', 'customers'] : ['billing', 'parts_inventory'];
             $enabled = $request->user()->tenant->features()
                 ->wherePivot('is_enabled', true)
                 ->whereIn('features.key', $keys)
@@ -128,6 +141,6 @@ class TenantStaffController extends Controller
 
     private function ownedStaff(Request $request, User $user): void
     {
-        abort_unless($user->tenant_id === $request->user()->tenant_id && $user->role === 'staff', 404);
+        abort_unless($user->tenant_id === $request->user()->tenant_id && in_array($user->role, ['staff', 'sales_ref'], true), 404);
     }
 }

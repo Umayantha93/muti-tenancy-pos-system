@@ -142,7 +142,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
         Route::delete('/users/{user}', [SuperAdminUserController::class, 'destroy']);
     });
 
-    Route::middleware('role:business_owner,staff')->middleware('block.secondary.writes')->group(function () {
+    Route::middleware('role:business_owner,staff,sales_ref')->middleware('block.secondary.writes')->group(function () {
         Route::get('/dashboard', DashboardController::class);
 
         Route::middleware('feature:admit_vehicle,admit_site')->group(function () {
@@ -151,6 +151,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
 
         Route::middleware('feature:customers,admit_vehicle,photo_bookings,retail_pos,cottage_stays')->group(function () {
             Route::get('/customers/outstanding', [CustomerController::class, 'outstanding']);
+            Route::get('/customers/outstanding/pdf', [\App\Http\Controllers\WholesaleTradeController::class, 'outstandingPdf']);
             Route::get('/customers/{customer}/statement', [CustomerController::class, 'statement']);
             Route::get('/customers/{customer}/statement/pdf', [CustomerController::class, 'statementPdf']);
             Route::get('/customers/{customer}/last-prices', [CustomerController::class, 'lastPrices']);
@@ -387,6 +388,18 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
         Route::delete('/stock-transfers/{stock_transfer}', [StockTransferController::class, 'destroy'])->middleware('role:business_owner');
 
         Route::get('/wholesale/reorder', [WholesaleController::class, 'reorder'])->middleware('feature:parts_inventory');
+        Route::get('/wholesale/sales-refs', [\App\Http\Controllers\WholesaleTradeController::class, 'salesRefs']);
+        Route::post('/wholesale/bills/{bill}/approve', [\App\Http\Controllers\WholesaleTradeController::class, 'approve'])->middleware('feature:billing');
+        Route::post('/wholesale/bills/{bill}/reject', [\App\Http\Controllers\WholesaleTradeController::class, 'reject'])->middleware('feature:billing');
+        Route::post('/wholesale/bills/{bill}/resubmit', [\App\Http\Controllers\WholesaleTradeController::class, 'resubmit'])->middleware('feature:billing');
+        Route::post('/wholesale/bills/{bill}/returns', [\App\Http\Controllers\WholesaleTradeController::class, 'storeReturn'])->middleware('feature:billing');
+        Route::get('/wholesale/returns/{returnInvoice}', [\App\Http\Controllers\WholesaleTradeController::class, 'showReturn'])->middleware('feature:billing');
+        Route::get('/wholesale/targets', [\App\Http\Controllers\WholesaleTradeController::class, 'targets'])->middleware('feature:billing');
+        Route::post('/wholesale/targets', [\App\Http\Controllers\WholesaleTradeController::class, 'storeTarget'])->middleware(['feature:billing', 'role:business_owner']);
+        Route::delete('/wholesale/targets/{target}', [\App\Http\Controllers\WholesaleTradeController::class, 'destroyTarget'])->middleware(['feature:billing', 'role:business_owner']);
+        Route::get('/wholesale/salaries', [\App\Http\Controllers\WholesaleSalaryController::class, 'index'])->middleware('feature:employees_management');
+        Route::put('/wholesale/salaries', [\App\Http\Controllers\WholesaleSalaryController::class, 'save'])->middleware(['feature:employees_management', 'role:business_owner']);
+        Route::post('/wholesale/salaries/pay', [\App\Http\Controllers\WholesaleSalaryController::class, 'pay'])->middleware(['feature:employees_management', 'role:business_owner']);
         Route::middleware('role:business_owner')->group(function () {
             Route::get('/wholesale/partners', [WholesaleController::class, 'partners']);
             Route::put('/wholesale/partners', [WholesaleController::class, 'syncPartners']);
@@ -419,6 +432,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
             Route::post('/employees', [EmployeeController::class, 'store']);
             Route::put('/employees/{employee}', [EmployeeController::class, 'update']);
             Route::post('/employees/{employee}/activate', [EmployeeController::class, 'activate']);
+            Route::post('/employees/{employee}/photo', [EmployeeController::class, 'uploadPhoto']);
             Route::delete('/employees/{employee}', [EmployeeController::class, 'destroy']);
         });
         Route::middleware('feature:attendance')->group(function () {
