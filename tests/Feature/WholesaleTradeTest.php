@@ -55,15 +55,19 @@ class WholesaleTradeTest extends TestCase
         $sale = $this->postJson('/api/part-sales', [
             'customer_id' => $customerId,
             'quotation_date' => '2026-12-18',
-            'delivery_date' => '2026-12-22',
             'items' => [['part_id' => $part->id, 'quantity' => 5]],
         ])->assertCreated();
 
         $billId = $sale->json('bill.id');
         $this->assertSame('quotation', $sale->json('bill.status'));
-        $this->assertSame('2026-12-22', $sale->json('bill.admission_date'));
+        $this->assertSame('2026-12-18', $sale->json('bill.admission_date'));
         $this->assertSame('2026-12-18', $sale->json('bill.quotation_date'));
+        $this->assertNull($sale->json('bill.delivery_date'));
         $this->assertEquals(0, $part->fresh()->stock_qty);
+
+        $this->putJson("/api/wholesale/bills/{$billId}/delivery-date", [
+            'delivery_date' => '2026-12-22',
+        ])->assertOk()->assertJsonPath('delivery_date', '2026-12-22');
 
         $this->postJson("/api/bills/{$billId}/payments", [
             'amount' => 100,
@@ -166,6 +170,51 @@ class WholesaleTradeTest extends TestCase
         $this->assertNotEmpty($report->json('pdc'));
 
         $this->get('/api/customers/outstanding/pdf')->assertOk();
+        $this->get('/api/customers/outstanding/pdf?sales_ref_id='.$refId)->assertOk();
+
+        $part = Part::create([
+            'name' => 'Tea pack',
+            'brand' => 'Generic',
+            'type' => 'Goods',
+            'price' => 200,
+            'cost_price' => 80,
+            'stock_qty' => 20,
+        ]);
+        $customerId = $this->postJson('/api/customers', [
+            'name' => 'Matara Stores',
+            'phone' => '0775550177',
+            'area' => 'Matara',
+            'sales_ref_id' => $refId,
+        ])->assertCreated()->json('id');
+        $quoted = $this->postJson('/api/part-sales', [
+            'customer_id' => $customerId,
+            'sales_ref_id' => $refId,
+            'on_credit' => true,
+            'items' => [['part_id' => $part->id, 'quantity' => 2]],
+        ])->assertCreated();
+        $this->assertSame('open', $quoted->json('bill.status'));
+        $openBillId = $quoted->json('bill.id');
+        \App\Models\Bill::query()->whereKey($openBillId)->update(['sales_ref_id' => null]);
+
+        $listedOutstanding = $this->getJson('/api/customers/outstanding?sales_ref_id='.$refId)->assertOk();
+        $this->assertTrue(collect($listedOutstanding->json('data'))->contains(fn ($row) => (int) $row['id'] === (int) $customerId));
+        $this->assertEquals(400, collect($listedOutstanding->json('data'))->firstWhere('id', $customerId)['outstanding_balance']);
+
+        $quotationCustomer = $this->postJson('/api/customers', [
+            'name' => 'Quote Only Shop',
+            'phone' => '0775550166',
+            'sales_ref_id' => $refId,
+        ])->assertCreated()->json('id');
+        $ref = User::query()->findOrFail($refId);
+        Sanctum::actingAs($ref);
+        $this->postJson('/api/part-sales', [
+            'customer_id' => $quotationCustomer,
+            'quotation_date' => now()->toDateString(),
+            'items' => [['part_id' => $part->id, 'quantity' => 1]],
+        ])->assertCreated();
+        Sanctum::actingAs($owner);
+        $afterQuote = $this->getJson('/api/customers/outstanding')->assertOk();
+        $this->assertFalse(collect($afterQuote->json('data'))->contains(fn ($row) => (int) $row['id'] === (int) $quotationCustomer));
 
         $idleId = $this->postJson('/api/tenant/staff', [
             'name' => 'Idle Ref',
@@ -200,6 +249,14 @@ class WholesaleTradeTest extends TestCase
         $updated = $this->getJson('/api/wholesale/targets')->assertOk();
         $this->assertSame(1, collect($updated->json('sales'))->where('sales_ref_id', $refId)->count());
         $this->assertEquals(5500000, collect($updated->json('sales'))->firstWhere('sales_ref_id', $refId)['target']);
+
+        $ref = User::query()->findOrFail($refId);
+        Sanctum::actingAs($ref);
+        $own = $this->getJson('/api/wholesale/targets')->assertOk();
+        $this->assertTrue(collect($own->json('sales'))->every(fn ($row) => (int) $row['sales_ref_id'] === (int) $refId));
+        $this->assertTrue(collect($own->json('pdc'))->every(fn ($row) => (int) $row['sales_ref_id'] === (int) $refId));
+        $this->getJson('/api/wholesale/targets/details?sales_ref_id='.$idleId.'&kind=sale')->assertOk()
+            ->assertJsonPath('sales_ref_id', $refId);
     }
 
     public function test_team_photo_and_wholesale_month_salary_can_be_saved_and_paid(): void
