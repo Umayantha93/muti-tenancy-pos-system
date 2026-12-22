@@ -397,6 +397,23 @@ class Bill extends Model
         return $this->owe_in_due_date->lte(now()->startOfDay()->addDays($withinDays));
     }
 
+    public function scopeIssuedOutstanding($query)
+    {
+        return $query->where('balance_due', '>', 0)
+            ->whereNotIn('status', ['quotation', 'rejected']);
+    }
+
+    public function scopeForSalesRef($query, int $salesRefId)
+    {
+        return $query->where(function ($nested) use ($salesRefId) {
+            $nested->where('sales_ref_id', $salesRefId)
+                ->orWhere(function ($unassigned) use ($salesRefId) {
+                    $unassigned->whereNull('sales_ref_id')
+                        ->whereHas('customer', fn ($customer) => $customer->where('sales_ref_id', $salesRefId));
+                });
+        });
+    }
+
     /**
      * Job-card queue: urgent owe-in first, then open, partial, remaining owe-in, paid, closed.
      */

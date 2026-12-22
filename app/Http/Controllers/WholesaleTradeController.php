@@ -14,6 +14,7 @@ use App\Services\BillCalculator;
 use App\Support\BranchQuery;
 use App\Support\BusinessTypes;
 use App\Support\WholesaleBillView;
+use App\Support\WholesaleOutstandingAge;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\JsonResponse;
@@ -162,6 +163,32 @@ class WholesaleTradeController extends Controller
         return $this->moneyJson(WholesaleBillView::attach($bill));
     }
 
+    public function updateDeliveryDate(Request $request, Bill $bill): JsonResponse
+    {
+        $this->assertWholesale($request);
+        abort_unless($bill->job_kind === Bill::JOB_KIND_PARTS_SALE, 422, 'Delivery date is for wholesale sales.');
+        $user = $request->user();
+        $ownsBill = $user->isSalesRef() && (int) $bill->sales_ref_id === (int) $user->id;
+        abort_unless(in_array($user->role, ['business_owner', 'staff'], true) || $ownsBill, 403, 'You can set the delivery date on your own bills.');
+
+        $data = $request->validate([
+            'delivery_date' => ['required', 'date'],
+        ]);
+
+        $bill->loadMissing('customer');
+        $bill->delivery_date = $data['delivery_date'];
+        if ($bill->owe_in_due_date) {
+            $terms = max(0, (int) ($bill->customer?->payment_terms_days ?? 30));
+            $bill->owe_in_due_date = \Illuminate\Support\Carbon::parse($data['delivery_date'])->addDays($terms)->toDateString();
+        }
+        $bill->save();
+
+        $bill->load(['customer', 'items.part', 'payments', 'salesRef:id,name,phone', 'returnInvoices.items']);
+        $bill->hideRejectionCommentUnlessVisible($user);
+
+        return $this->moneyJson(WholesaleBillView::attach($bill));
+    }
+
     public function storeReturn(Request $request, Bill $bill, BillCalculator $calculator): JsonResponse
     {
         $this->assertWholesale($request);
@@ -292,11 +319,108 @@ class WholesaleTradeController extends Controller
         $data = $request->validate([
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'sales_ref_id' => ['nullable', 'integer'],
         ]);
         $from = $data['from'] ?? now()->startOfMonth()->toDateString();
         $to = $data['to'] ?? now()->endOfMonth()->toDateString();
 
-        return response()->json($this->targetReport($request, $from, $to));
+        return response()->json($this->targetReport($request, $from, $to, $this->requestedSalesRefId($request)));
+    }
+
+    public function targetDetails(Request $request): JsonResponse
+    {
+        $this->assertWholesale($request);
+        $data = $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'sales_ref_id' => ['required', 'integer'],
+            'kind' => ['required', Rule::in([WholesaleTarget::KIND_SALE, WholesaleTarget::KIND_PDC])],
+        ]);
+        $salesRefId = $this->requestedSalesRefId($request, (int) $data['sales_ref_id']);
+        abort_unless($salesRefId, 422, 'Choose a sales ref.');
+        $from = $data['from'] ?? now()->startOfMonth()->toDateString();
+        $to = $data['to'] ?? now()->endOfMonth()->toDateString();
+
+        $bills = Bill::query()
+            ->with(['customer:id,name,area,sales_ref_id', 'salesRef:id,name', 'payments'])
+            ->where('job_kind', Bill::JOB_KIND_PARTS_SALE)
+            ->whereNotIn('status', ['quotation', 'rejected'])
+            ->whereDate('admission_date', '>=', $from)
+            ->whereDate('admission_date', '<=', $to)
+            ->where(function ($query) use ($salesRefId) {
+                $query->where('sales_ref_id', $salesRefId)
+                    ->orWhere(function ($nested) use ($salesRefId) {
+                        $nested->whereNull('sales_ref_id')
+                            ->whereHas('customer', fn ($customer) => $customer->where('sales_ref_id', $salesRefId));
+                    });
+            })
+            ->tap(fn ($query) => BranchQuery::constrain($query))
+            ->orderBy('admission_date')
+            ->orderBy('id')
+            ->get();
+
+        $returns = WholesaleReturnInvoice::query()
+            ->with(['bill.customer:id,name,sales_ref_id', 'bill.salesRef:id,name'])
+            ->whereDate('returned_at', '>=', $from)
+            ->whereDate('returned_at', '<=', $to)
+            ->whereHas('bill', function ($query) use ($salesRefId) {
+                $query->where('sales_ref_id', $salesRefId)
+                    ->orWhere(function ($nested) use ($salesRefId) {
+                        $nested->whereNull('sales_ref_id')
+                            ->whereHas('customer', fn ($customer) => $customer->where('sales_ref_id', $salesRefId));
+                    });
+            })
+            ->orderBy('returned_at')
+            ->get();
+
+        $creditByBill = $returns->where('kind', WholesaleReturnInvoice::KIND_DAMAGED)->groupBy('bill_id')
+            ->map(fn ($group) => round((float) $group->sum('total'), 2));
+        $srnByBill = $returns->where('kind', WholesaleReturnInvoice::KIND_UNSOLD)->groupBy('bill_id')
+            ->map(fn ($group) => round((float) $group->sum('total'), 2));
+
+        $sales = $bills->map(function (Bill $bill) use ($creditByBill, $srnByBill) {
+            $credit = (float) ($creditByBill[$bill->id] ?? 0);
+            $srn = (float) ($srnByBill[$bill->id] ?? 0);
+            $total = (float) $bill->subtotal + (float) $bill->vat_amount + (float) $bill->sscl_amount - (float) $bill->total_deductions;
+
+            return [
+                'bill_id' => $bill->id,
+                'bill_number' => $bill->bill_number,
+                'customer' => $bill->customer?->name,
+                'date' => $bill->admission_date?->toDateString(),
+                'delivery_date' => $bill->delivery_date?->toDateString(),
+                'total_sale' => round($total, 2),
+                'srn' => $srn,
+                'credit_note' => $credit,
+                'actual' => round($total - $credit, 2),
+            ];
+        })->values();
+
+        $collections = [];
+        foreach ($bills as $bill) {
+            foreach ($bill->payments as $payment) {
+                $collected = $payment->method !== 'cheque' || $payment->cheque_status === BillPayment::CHEQUE_CLEARED;
+                $collections[] = [
+                    'bill_id' => $bill->id,
+                    'bill_number' => $bill->bill_number,
+                    'customer' => $bill->customer?->name,
+                    'method' => $payment->method,
+                    'cheque_number' => $payment->cheque_number,
+                    'cheque_status' => $payment->cheque_status,
+                    'amount' => round((float) $payment->amount, 2),
+                    'date' => $payment->cheque_date?->toDateString() ?: $payment->paid_at?->toDateString(),
+                    'collected' => $collected,
+                ];
+            }
+        }
+        return response()->json([
+            'from' => $from,
+            'to' => $to,
+            'sales_ref_id' => $salesRefId,
+            'kind' => $data['kind'],
+            'sales' => $data['kind'] === WholesaleTarget::KIND_SALE ? $sales : [],
+            'collections' => $data['kind'] === WholesaleTarget::KIND_PDC ? $collections : [],
+        ]);
     }
 
     public function storeTarget(Request $request): JsonResponse
@@ -356,15 +480,24 @@ class WholesaleTradeController extends Controller
     {
         $this->assertWholesale($request);
         $asAt = today();
+        $salesRefId = $this->requestedSalesRefId($request);
 
         $customers = Customer::query()
             ->with(['salesRef:id,name,phone'])
-            ->where(function ($query) {
-                $query->whereHas('bills', function ($bills) {
-                    $bills->where('balance_due', '>', 0)
-                        ->whereNotIn('status', ['quotation', 'rejected']);
-                })->orWhereHas('bills.payments', function ($payments) {
-                    $payments->where('method', 'cheque')->where('cheque_status', BillPayment::CHEQUE_PENDING);
+            ->where(function ($query) use ($salesRefId) {
+                $query->whereHas('bills', function ($bills) use ($salesRefId) {
+                    $bills->issuedOutstanding();
+                    if ($salesRefId) {
+                        $bills->forSalesRef($salesRefId);
+                    }
+                })->orWhereHas('bills', function ($bills) use ($salesRefId) {
+                    $bills->whereNotIn('status', ['quotation', 'rejected'])
+                        ->whereHas('payments', function ($payments) {
+                            $payments->where('method', 'cheque')->where('cheque_status', BillPayment::CHEQUE_PENDING);
+                        });
+                    if ($salesRefId) {
+                        $bills->forSalesRef($salesRefId);
+                    }
                 });
             })
             ->orderBy('name')
@@ -373,7 +506,7 @@ class WholesaleTradeController extends Controller
         $options = new Options;
         $options->set('defaultFont', 'DejaVu Sans');
         $dompdf = new Dompdf($options);
-        $dompdf->loadHtml($this->outstandingHtml($request, $customers, $asAt->toDateString()), 'UTF-8');
+        $dompdf->loadHtml($this->outstandingHtml($request, $customers, $asAt->toDateString(), $salesRefId), 'UTF-8');
         $dompdf->setPaper('A4', 'portrait');
         $dompdf->render();
 
@@ -386,12 +519,13 @@ class WholesaleTradeController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function targetReport(Request $request, string $from, string $to): array
+    private function targetReport(Request $request, string $from, string $to, ?int $salesRefId = null): array
     {
         $targets = WholesaleTarget::query()
             ->with('salesRef:id,name,phone')
             ->whereDate('starts_on', '<=', $to)
             ->whereDate('ends_on', '>=', $from)
+            ->when($salesRefId, fn ($query) => $query->where('sales_ref_id', $salesRefId))
             ->get();
 
         $bills = Bill::query()
@@ -400,6 +534,13 @@ class WholesaleTradeController extends Controller
             ->whereNotIn('status', ['quotation', 'rejected'])
             ->whereDate('admission_date', '>=', $from)
             ->whereDate('admission_date', '<=', $to)
+            ->when($salesRefId, fn ($query) => $query->where(function ($nested) use ($salesRefId) {
+                $nested->where('sales_ref_id', $salesRefId)
+                    ->orWhere(function ($unassigned) use ($salesRefId) {
+                        $unassigned->whereNull('sales_ref_id')
+                            ->whereHas('customer', fn ($customer) => $customer->where('sales_ref_id', $salesRefId));
+                    });
+            }))
             ->tap(fn ($query) => BranchQuery::constrain($query))
             ->get();
 
@@ -407,6 +548,13 @@ class WholesaleTradeController extends Controller
             ->with(['bill.customer:id,area,sales_ref_id', 'bill.salesRef:id,name'])
             ->whereDate('returned_at', '>=', $from)
             ->whereDate('returned_at', '<=', $to)
+            ->when($salesRefId, fn ($query) => $query->whereHas('bill', function ($bill) use ($salesRefId) {
+                $bill->where('sales_ref_id', $salesRefId)
+                    ->orWhere(function ($unassigned) use ($salesRefId) {
+                        $unassigned->whereNull('sales_ref_id')
+                            ->whereHas('customer', fn ($customer) => $customer->where('sales_ref_id', $salesRefId));
+                    });
+            }))
             ->get();
 
         $rows = [];
@@ -474,6 +622,7 @@ class WholesaleTradeController extends Controller
             ->where('tenant_id', $request->user()->tenant_id)
             ->where('role', 'sales_ref')
             ->where('status', 'active')
+            ->when($salesRefId, fn ($query) => $query->whereKey($salesRefId))
             ->orderBy('name')
             ->get(['id', 'name']);
 
@@ -570,14 +719,15 @@ class WholesaleTradeController extends Controller
     /**
      * @param  \Illuminate\Support\Collection<int, Customer>  $customers
      */
-    private function outstandingHtml(Request $request, $customers, string $asAt): string
+    private function outstandingHtml(Request $request, $customers, string $asAt, ?int $salesRefId = null): string
     {
         $e = fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $money = fn ($value): string => number_format((float) $value, 2);
         $business = $request->user()->tenant?->business_name ?? 'Wholesale';
         $printedBy = $request->user()->name;
         $asAtDate = \Illuminate\Support\Carbon::parse($asAt)->startOfDay();
-        $scope = 'Outstanding';
+        $refName = $salesRefId ? User::query()->whereKey($salesRefId)->value('name') : null;
+        $scope = $refName ? 'Outstanding · '.$refName : 'Outstanding';
 
         $html = '<html><head><meta charset="utf-8"><style>
             @page { margin: 28px 24px 36px; }
@@ -614,7 +764,7 @@ class WholesaleTradeController extends Controller
         </style></head><body>';
         $html .= '<div class="page"></div>';
         $html .= '<table class="head"><tr><td>'.now()->format('Y-m-d H:i:s').'<br>Printed By : '.$e($printedBy).'<br>'.$e($scope).'</td><td class="company">'.$e($business).'</td><td></td></tr></table>';
-        $html .= '<p class="title">Customer Credit Statement - All Collector Report As At : '.$e($asAt).'</p>';
+        $html .= '<p class="title">Customer Credit Statement - '.($refName ? $e($refName) : 'All Collector').' Report As At : '.$e($asAt).'</p>';
         $html .= '<table class="report"><thead><tr><th>Customer</th><th>Inv.No</th><th class="num">Inv.Amt</th><th class="num">Paid</th><th class="num">Credit Note</th><th class="num">SRN</th><th class="num">Due Balance</th><th>Due Date</th><th class="num">Days</th></tr></thead><tbody>';
 
         $n = 0;
@@ -622,16 +772,23 @@ class WholesaleTradeController extends Controller
             $bills = Bill::query()
                 ->with('payments')
                 ->where('customer_id', $customer->id)
-                ->where('balance_due', '>', 0)
-                ->whereNotIn('status', ['quotation', 'rejected'])
+                ->issuedOutstanding()
+                ->when($salesRefId, fn ($query) => $query->forSalesRef($salesRefId))
                 ->orderBy('delivery_date')
                 ->orderBy('admission_date')
                 ->orderBy('id')
                 ->get();
             $cheques = BillPayment::query()
-                ->whereHas('bill', fn ($query) => $query->where('customer_id', $customer->id))
+                ->with('bill:id,customer_id,delivery_date,admission_date,sales_ref_id')
+                ->whereHas('bill', function ($query) use ($customer, $salesRefId) {
+                    $query->where('customer_id', $customer->id)
+                        ->whereNotIn('status', ['quotation', 'rejected']);
+                    if ($salesRefId) {
+                        $query->forSalesRef($salesRefId);
+                    }
+                })
                 ->where('method', 'cheque')
-                ->where('cheque_status', BillPayment::CHEQUE_PENDING)
+                ->where('cheque_status', '!=', BillPayment::CHEQUE_BOUNCED)
                 ->orderBy('cheque_date')
                 ->get();
             if ($bills->isEmpty() && $cheques->isEmpty()) {
@@ -648,17 +805,7 @@ class WholesaleTradeController extends Controller
                 $credit = (float) WholesaleReturnInvoice::query()->where('bill_id', $bill->id)->where('kind', WholesaleReturnInvoice::KIND_DAMAGED)->sum('total');
                 $srn = (float) WholesaleReturnInvoice::query()->where('bill_id', $bill->id)->where('kind', WholesaleReturnInvoice::KIND_UNSOLD)->sum('total');
                 $inv = (float) $bill->subtotal + (float) $bill->vat_amount + (float) $bill->sscl_amount - (float) $bill->total_deductions;
-                $deliveryDate = ($bill->delivery_date ?? $bill->admission_date)?->copy()->startOfDay() ?? $asAtDate;
-                $chequeIssued = $bill->payments
-                    ->filter(fn (BillPayment $payment) => $payment->method === 'cheque')
-                    ->map(fn (BillPayment $payment) => $payment->paid_at?->toDateString() ?: $payment->cheque_date?->toDateString())
-                    ->filter()
-                    ->sort()
-                    ->last();
-                $until = $chequeIssued
-                    ? \Illuminate\Support\Carbon::parse($chequeIssued)->startOfDay()
-                    : $asAtDate;
-                $age = $deliveryDate->greaterThan($until) ? 0 : (int) $deliveryDate->diffInDays($until);
+                $age = WholesaleOutstandingAge::days($bill, $asAtDate);
                 $totAmt += $inv;
                 $totPaid += (float) $bill->amount_paid;
                 $totCredit += $credit;
@@ -668,10 +815,11 @@ class WholesaleTradeController extends Controller
             }
             $html .= '<tr class="total"><td>TOTAL</td><td></td><td class="num">'.$money($totAmt).'</td><td class="num">'.$money($totPaid).'</td><td class="num">'.$money($totCredit).'</td><td class="num">'.$money($totSrn).'</td><td class="num">'.$money($totDue).'</td><td></td><td></td></tr>';
             if ($cheques->isNotEmpty()) {
-                $html .= '<tr><td colspan="9" class="cheques">Cheques received for '.$e($code).' - cheque date on/after '.$e($asAt).'</td></tr>';
-                $html .= '<tr><td colspan="9"><table class="cheques"><thead><tr><th>Cheque No</th><th>Cheque Date</th><th>Bank</th><th>Branch</th><th class="num">Amount</th></tr></thead><tbody>';
+                $html .= '<tr><td colspan="9" class="cheques">Cheques issued for '.$e($code).'. Days are counted from the bill delivery date to each cheque issued date.</td></tr>';
+                $html .= '<tr><td colspan="9"><table class="cheques"><thead><tr><th>Cheque No</th><th>Cheque Date</th><th>Bank</th><th>Branch</th><th class="num">Amount</th><th class="num">Days</th></tr></thead><tbody>';
                 foreach ($cheques as $cheque) {
-                    $html .= '<tr><td>'.$e($cheque->cheque_number ?: '-').'</td><td>'.$e($cheque->cheque_date?->toDateString() ?: '-').'</td><td>-</td><td>-</td><td class="num">'.$money($cheque->amount).'</td></tr>';
+                    $chequeDays = $cheque->bill ? WholesaleOutstandingAge::daysToCheque($cheque->bill, $cheque) : null;
+                    $html .= '<tr><td>'.$e($cheque->cheque_number ?: '-').'</td><td>'.$e($cheque->cheque_date?->toDateString() ?: '-').'</td><td>-</td><td>-</td><td class="num">'.$money($cheque->amount).'</td><td class="num">'.($chequeDays === null ? '-' : $chequeDays).'</td></tr>';
                 }
                 $html .= '</tbody></table></td></tr>';
             }
@@ -704,6 +852,27 @@ class WholesaleTradeController extends Controller
                 'credit_limit' => ["This sale would put {$customer->name} over the credit limit of ".number_format($limit, 2).'.'],
             ]);
         }
+    }
+
+    private function requestedSalesRefId(Request $request, ?int $requested = null): ?int
+    {
+        if ($request->user()->isSalesRef()) {
+            return (int) $request->user()->id;
+        }
+
+        $id = $requested ?? ($request->filled('sales_ref_id') ? $request->integer('sales_ref_id') : null);
+        if (! $id) {
+            return null;
+        }
+
+        $exists = User::query()
+            ->whereKey($id)
+            ->where('tenant_id', $request->user()->tenant_id)
+            ->where('role', 'sales_ref')
+            ->exists();
+        abort_unless($exists, 422, 'Choose a sales ref from this company.');
+
+        return $id;
     }
 
     private function assertWholesale(Request $request): void

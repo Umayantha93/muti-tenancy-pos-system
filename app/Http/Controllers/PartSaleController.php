@@ -46,7 +46,6 @@ class PartSaleController extends Controller
             'on_credit' => ['sometimes', 'boolean'],
             'override_credit_limit' => ['sometimes', 'boolean'],
             'quotation_date' => ['nullable', 'date'],
-            'delivery_date' => ['nullable', 'date'],
             'sales_ref_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('tenant_id', $request->user()->tenant_id)],
             'items' => ['required', 'array', 'min:1'],
             'items.*.part_id' => ['required', Rule::exists('parts', 'id')->where('tenant_id', $request->user()->tenant_id)],
@@ -115,7 +114,6 @@ class PartSaleController extends Controller
             }
 
             $quotationDate = $data['quotation_date'] ?? today()->toDateString();
-            $deliveryDate = $data['delivery_date'] ?? $quotationDate;
             $salesRefId = $salesRefBill
                 ? $request->user()->id
                 : ($data['sales_ref_id'] ?? $customer->sales_ref_id);
@@ -131,9 +129,9 @@ class PartSaleController extends Controller
                 'bill_number' => $request->user()->tenant?->claimNextBillNumber()
                     ?? (BusinessTypes::billPrefix($type).'-'.now()->format('Ymd').'-'.strtoupper(str()->random(6))),
                 'customer_id' => $customer->id,
-                'admission_date' => $wholesale ? $deliveryDate : today(),
+                'admission_date' => $wholesale ? $quotationDate : today(),
                 'quotation_date' => $wholesale ? $quotationDate : null,
-                'delivery_date' => $wholesale ? $deliveryDate : null,
+                'delivery_date' => null,
                 'sales_ref_id' => $wholesale ? $salesRefId : null,
                 'status' => $salesRefBill ? 'quotation' : 'open',
                 'notes' => $data['notes'] ?? null,
