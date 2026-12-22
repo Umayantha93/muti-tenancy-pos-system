@@ -6,6 +6,7 @@ use App\Models\Bill;
 use App\Models\BillItem;
 use App\Models\Customer;
 use App\Support\BusinessTypes;
+use App\Support\WholesaleOutstandingAge;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\JsonResponse;
@@ -38,10 +39,24 @@ class CustomerController extends Controller
     {
         abort_unless($request->user()->canAccessFeature('billing'), 403, 'This feature is not available for this account.');
 
+        $salesRefId = $request->user()->isSalesRef()
+            ? (int) $request->user()->id
+            : ($request->filled('sales_ref_id') ? $request->integer('sales_ref_id') : null);
+
         $customers = Customer::query()
             ->withCount(['vehicles', 'bills'])
-            ->withSum(['bills as outstanding_balance' => fn ($query) => $query->where('balance_due', '>', 0)], 'balance_due')
-            ->whereHas('bills', fn ($query) => $query->where('balance_due', '>', 0))
+            ->withSum(['bills as outstanding_balance' => function ($query) use ($salesRefId) {
+                $query->issuedOutstanding();
+                if ($salesRefId) {
+                    $query->forSalesRef($salesRefId);
+                }
+            }], 'balance_due')
+            ->whereHas('bills', function ($query) use ($salesRefId) {
+                $query->issuedOutstanding();
+                if ($salesRefId) {
+                    $query->forSalesRef($salesRefId);
+                }
+            })
             ->when($request->filled('search'), fn ($query) => $query->where(fn ($nested) => $nested
                 ->where('name', 'like', '%'.$request->string('search').'%')
                 ->orWhere('phone', 'like', '%'.$request->string('search').'%')
@@ -49,7 +64,7 @@ class CustomerController extends Controller
             ->orderByDesc('outstanding_balance')
             ->paginate($request->integer('per_page', 50));
 
-        $this->attachListStats($customers->getCollection());
+        $this->attachListStats($customers->getCollection(), $salesRefId);
 
         return $this->moneyJson($customers);
     }
@@ -154,7 +169,7 @@ class CustomerController extends Controller
     /**
      * @param  Collection<int, Customer>  $customers
      */
-    private function attachListStats($customers): void
+    private function attachListStats($customers, ?int $salesRefId = null): void
     {
         if ($customers->isEmpty()) {
             return;
@@ -169,11 +184,13 @@ class CustomerController extends Controller
             ->unique('customer_id')
             ->keyBy('customer_id');
         $oldestUnpaid = Bill::query()
+            ->with('payments')
             ->whereIn('customer_id', $ids)
-            ->where('balance_due', '>', 0)
+            ->issuedOutstanding()
+            ->when($salesRefId, fn ($query) => $query->forSalesRef($salesRefId))
             ->orderBy('admission_date')
             ->orderBy('id')
-            ->get(['id', 'customer_id', 'bill_number', 'admission_date', 'balance_due', 'share_token'])
+            ->get(['id', 'customer_id', 'bill_number', 'admission_date', 'delivery_date', 'balance_due', 'share_token', 'status'])
             ->unique('customer_id')
             ->keyBy('customer_id');
 
@@ -210,8 +227,11 @@ class CustomerController extends Controller
         }
 
         $oldest->ensureShareToken();
-        $from = $oldest->admission_date?->startOfDay() ?? now()->startOfDay();
-        $customer->setAttribute('outstanding_days', (int) $from->diffInDays(now()->startOfDay()));
+        $wholesale = BusinessTypes::normalizeLegacy((string) (request()->user()?->tenant?->business_type ?? '')) === BusinessTypes::WHOLESALE;
+        $from = ($wholesale ? ($oldest->delivery_date ?? $oldest->admission_date) : $oldest->admission_date)?->startOfDay() ?? now()->startOfDay();
+        $customer->setAttribute('outstanding_days', $wholesale
+            ? WholesaleOutstandingAge::days($oldest)
+            : (int) $from->diffInDays(now()->startOfDay()));
         $customer->setAttribute('oldest_unpaid_bill', [
             'id' => $oldest->id,
             'bill_number' => $oldest->bill_number,

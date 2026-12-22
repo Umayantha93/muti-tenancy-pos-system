@@ -389,12 +389,14 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
 
         Route::get('/wholesale/reorder', [WholesaleController::class, 'reorder'])->middleware('feature:parts_inventory');
         Route::get('/wholesale/sales-refs', [\App\Http\Controllers\WholesaleTradeController::class, 'salesRefs']);
+        Route::put('/wholesale/bills/{bill}/delivery-date', [\App\Http\Controllers\WholesaleTradeController::class, 'updateDeliveryDate'])->middleware('feature:billing');
         Route::post('/wholesale/bills/{bill}/approve', [\App\Http\Controllers\WholesaleTradeController::class, 'approve'])->middleware('feature:billing');
         Route::post('/wholesale/bills/{bill}/reject', [\App\Http\Controllers\WholesaleTradeController::class, 'reject'])->middleware('feature:billing');
         Route::post('/wholesale/bills/{bill}/resubmit', [\App\Http\Controllers\WholesaleTradeController::class, 'resubmit'])->middleware('feature:billing');
         Route::post('/wholesale/bills/{bill}/returns', [\App\Http\Controllers\WholesaleTradeController::class, 'storeReturn'])->middleware('feature:billing');
         Route::get('/wholesale/returns/{returnInvoice}', [\App\Http\Controllers\WholesaleTradeController::class, 'showReturn'])->middleware('feature:billing');
         Route::get('/wholesale/targets', [\App\Http\Controllers\WholesaleTradeController::class, 'targets'])->middleware('feature:billing');
+        Route::get('/wholesale/targets/details', [\App\Http\Controllers\WholesaleTradeController::class, 'targetDetails'])->middleware('feature:billing');
         Route::post('/wholesale/targets', [\App\Http\Controllers\WholesaleTradeController::class, 'storeTarget'])->middleware(['feature:billing', 'role:business_owner']);
         Route::delete('/wholesale/targets/{target}', [\App\Http\Controllers\WholesaleTradeController::class, 'destroyTarget'])->middleware(['feature:billing', 'role:business_owner']);
         Route::get('/wholesale/salaries', [\App\Http\Controllers\WholesaleSalaryController::class, 'index'])->middleware('feature:employees_management');
