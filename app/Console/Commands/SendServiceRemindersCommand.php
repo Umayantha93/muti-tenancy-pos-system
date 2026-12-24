@@ -2,19 +2,19 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Bill;
 use App\Models\Tenant;
 use App\Services\NotifyLkSmsService;
+use App\Services\ServiceReminderSender;
 use Illuminate\Console\Command;
 use RuntimeException;
 
 class SendServiceRemindersCommand extends Command
 {
-    protected $signature = 'service-reminders:send {--days=3}';
+    protected $signature = 'service-reminders:send';
 
-    protected $description = 'SMS next-service reminders for jobs due within the coming days.';
+    protected $description = 'SMS garage customers 50 days after a service job.';
 
-    public function handle(NotifyLkSmsService $sms): int
+    public function handle(NotifyLkSmsService $sms, ServiceReminderSender $reminders): int
     {
         if (! $sms->configured()) {
             $this->warn('Notify.lk SMS is not configured.');
@@ -22,31 +22,19 @@ class SendServiceRemindersCommand extends Command
             return self::SUCCESS;
         }
 
-        $days = max(1, (int) $this->option('days'));
-        $until = today()->addDays($days);
         $sent = 0;
 
-        $bills = Bill::withoutGlobalScopes()
+        $bills = $reminders->dueQuery(true)
             ->with(['customer', 'tenant.features', 'vehicle'])
-            ->where('job_kind', Bill::JOB_KIND_SERVICE)
-            ->whereNotNull('next_service_due_on')
             ->whereNull('service_reminder_sent_at')
-            ->whereDate('next_service_due_on', '>=', today())
-            ->whereDate('next_service_due_on', '<=', $until)
             ->get();
 
         foreach ($bills as $bill) {
             $tenant = $bill->tenant;
-            if (! $tenant instanceof Tenant) {
+            if (! $reminders->tenantCanSend($tenant instanceof Tenant ? $tenant : null)) {
                 continue;
             }
-            $hasReminders = $tenant->features->contains(
-                fn ($feature) => $feature->key === 'service_reminders' && (bool) $feature->pivot->is_enabled
-            );
-            $hasSms = $tenant->features->contains(
-                fn ($feature) => $feature->key === 'bill_sms' && (bool) $feature->pivot->is_enabled
-            );
-            if (! $hasReminders || ! $hasSms) {
+            if ($reminders->hasNewerService($bill)) {
                 continue;
             }
 
@@ -55,18 +43,8 @@ class SendServiceRemindersCommand extends Command
                 continue;
             }
 
-            $business = $tenant->business_name ?: 'us';
-            $name = trim((string) $bill->customer?->name);
-            $who = $name !== '' && $name !== 'Walk-in' ? $name : 'Customer';
-            $plate = $bill->vehicle?->number_plate;
-            $when = $bill->next_service_due_on?->format('d M Y');
-            $km = $bill->next_service_mileage ? ' at '.number_format((int) $bill->next_service_mileage).' km' : '';
-            $detail = $plate ? " for {$plate}" : '';
-            $message = "{$business}: {$who}, next service{$detail} is due on {$when}{$km}. Please book with us.";
-
             try {
-                $sms->send($phone, $message);
-                $bill->update(['service_reminder_sent_at' => now()]);
+                $reminders->sendSms($bill);
                 $sent++;
                 $this->info("Sent reminder for bill {$bill->bill_number}");
             } catch (RuntimeException $exception) {

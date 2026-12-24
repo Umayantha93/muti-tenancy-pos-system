@@ -100,17 +100,38 @@ class GarageFloorModulesTest extends TestCase
             'job_kind' => 'service',
             'mileage' => 40000,
             'next_service_mileage' => 45000,
-            'next_service_due_on' => now()->addDays(5)->toDateString(),
         ])->assertCreated()->json();
 
-        $list = $this->getJson('/api/service-reminders?days=14')->assertOk();
+        Bill::query()->find($bill['id'])->update([
+            'admission_date' => now()->subDays(50)->toDateString(),
+        ]);
+
+        $list = $this->getJson('/api/service-reminders')->assertOk();
         $this->assertTrue(collect($list->json('data'))->contains(fn ($row) => $row['id'] === $bill['id']));
+        $this->assertSame(now()->toDateString(), collect($list->json('data'))->firstWhere('id', $bill['id'])['reminder_due_on']);
 
         $this->postJson('/api/service-reminders/'.$bill['id'].'/send')
             ->assertOk()
-            ->assertJsonPath('message', 'Next-service reminder sent by SMS.');
+            ->assertJsonPath('message', '50-day service reminder sent by SMS.');
 
         $this->assertNotNull(Bill::query()->find($bill['id'])->service_reminder_sent_at);
+    }
+
+    public function test_service_reminder_rejects_repair_jobs(): void
+    {
+        $user = $this->garageUser(['service_reminders', 'bill_sms', 'admit_vehicle', 'admit_repair', 'admit_service']);
+        Sanctum::actingAs($user);
+
+        $bill = $this->postJson('/api/bills', [
+            'number_plate' => 'CAC-8002',
+            'customer_name' => 'Nimal',
+            'customer_phone' => '0773000004',
+            'job_kind' => 'repair',
+        ])->assertCreated()->json();
+
+        $this->postJson('/api/service-reminders/'.$bill['id'].'/send')
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Reminders are only for service jobs.');
     }
 
     public function test_floor_modules_are_forbidden_until_enabled(): void

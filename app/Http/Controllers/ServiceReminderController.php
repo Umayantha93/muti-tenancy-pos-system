@@ -4,39 +4,54 @@ namespace App\Http\Controllers;
 
 use App\Models\Bill;
 use App\Services\NotifyLkSmsService;
+use App\Services\ServiceReminderSender;
 use App\Support\BranchQuery;
+use App\Support\BusinessTypes;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
 
 class ServiceReminderController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, ServiceReminderSender $reminders): JsonResponse
     {
-        $data = $request->validate([
-            'days' => ['nullable', 'integer', 'min:1', 'max:90'],
+        abort_unless($request->user()?->tenant?->business_type === BusinessTypes::GARAGE, 403);
+
+        $request->validate([
             'include_sent' => ['nullable', 'boolean'],
         ]);
-        $days = (int) ($data['days'] ?? 14);
-        $until = today()->addDays($days);
+
+        $upcomingUntil = today()->subDays(ServiceReminderSender::DAYS_AFTER_SERVICE)->addDays(14);
 
         $rows = Bill::query()
             ->with(['customer:id,name,phone,sms_opt_in', 'vehicle:id,number_plate,make,model'])
             ->where('job_kind', Bill::JOB_KIND_SERVICE)
-            ->whereNotNull('next_service_due_on')
-            ->whereDate('next_service_due_on', '<=', $until)
+            ->whereNotNull('admission_date')
+            ->whereNotIn('status', ['quotation', 'rejected'])
+            ->whereDate('admission_date', '<=', $upcomingUntil)
             ->when(! $request->boolean('include_sent'), fn ($query) => $query->whereNull('service_reminder_sent_at'))
             ->tap(fn ($query) => BranchQuery::constrain($query))
-            ->orderBy('next_service_due_on')
-            ->get();
+            ->orderBy('admission_date')
+            ->get()
+            ->reject(fn (Bill $bill) => $reminders->hasNewerService($bill))
+            ->values()
+            ->map(function (Bill $bill) use ($reminders) {
+                $bill->setAttribute('reminder_due_on', $reminders->reminderDueOn($bill)?->toDateString());
+                $bill->setAttribute('reminder_is_due', $reminders->isDue($bill));
 
-        return $this->moneyJson(['data' => $rows, 'until' => $until->toDateString()]);
+                return $bill;
+            });
+
+        return $this->moneyJson(['data' => $rows]);
     }
 
-    public function send(Request $request, Bill $bill, NotifyLkSmsService $sms): JsonResponse
+    public function send(Request $request, Bill $bill, ServiceReminderSender $reminders, NotifyLkSmsService $sms): JsonResponse
     {
+        abort_unless($request->user()?->tenant?->business_type === BusinessTypes::GARAGE, 403);
         abort_unless($bill->job_kind === Bill::JOB_KIND_SERVICE, 422, 'Reminders are only for service jobs.');
-        abort_unless($bill->next_service_due_on, 422, 'Set a next-service date on this job first.');
+        abort_if(in_array($bill->status, ['quotation', 'rejected'], true), 422, 'Reminders are not sent for quotations or rejected jobs.');
+        abort_unless($bill->admission_date, 422, 'This job has no service date.');
+        abort_if($reminders->hasNewerService($bill), 422, 'This vehicle already has a newer service job.');
 
         $bill->loadMissing(['customer', 'tenant', 'vehicle']);
         $phone = $bill->customer?->phone;
@@ -47,12 +62,12 @@ class ServiceReminderController extends Controller
             return response()->json(['message' => 'This customer has opted out of SMS.'], 422);
         }
 
-        $message = $this->message($bill);
-        $whatsapp = $this->whatsappUrl($sms, $phone, $message);
+        $message = $reminders->message($bill);
+        $whatsapp = $reminders->whatsappUrl($phone, $message);
         $channel = $request->string('channel', 'sms')->toString();
 
         if ($channel === 'whatsapp') {
-            $bill->update(['service_reminder_sent_at' => now()]);
+            $reminders->markSent($bill);
 
             return response()->json([
                 'message' => 'WhatsApp reminder ready.',
@@ -62,40 +77,16 @@ class ServiceReminderController extends Controller
         }
 
         try {
-            $sms->send($phone, $message);
+            $reminders->sendSms($bill);
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
 
-        $bill->update(['service_reminder_sent_at' => now()]);
-
         return response()->json([
-            'message' => 'Next-service reminder sent by SMS.',
+            'message' => '50-day service reminder sent by SMS.',
             'whatsapp_url' => $whatsapp,
             'to' => $sms->normalizePhone($phone),
             'service_reminder_sent_at' => $bill->fresh()->service_reminder_sent_at,
         ]);
-    }
-
-    private function message(Bill $bill): string
-    {
-        $business = $bill->tenant?->business_name ?: 'us';
-        $name = trim((string) $bill->customer?->name);
-        $who = $name !== '' && $name !== 'Walk-in' ? $name : 'Customer';
-        $plate = $bill->vehicle?->number_plate;
-        $when = $bill->next_service_due_on?->format('d M Y');
-        $km = $bill->next_service_mileage ? ' at '.number_format((int) $bill->next_service_mileage).' km' : '';
-        $detail = $plate ? " for {$plate}" : '';
-
-        return "{$business}: {$who}, next service{$detail} is due on {$when}{$km}. Please book with us.";
-    }
-
-    private function whatsappUrl(NotifyLkSmsService $sms, string $phone, string $message): ?string
-    {
-        try {
-            return 'https://wa.me/'.$sms->normalizePhone($phone).'?text='.rawurlencode($message);
-        } catch (RuntimeException) {
-            return null;
-        }
     }
 }
