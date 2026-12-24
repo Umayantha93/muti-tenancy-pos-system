@@ -31,7 +31,7 @@ class BillShareController extends Controller
                 $photos->where('kind', BillPhoto::KIND_JOB)->orWhereNull('kind');
             })->latest(),
             'videos' => fn ($query) => $query->withoutGlobalScopes()->latest(),
-            'tenant:id,business_name,business_type,logo,address,tin,contact_email,contact_phone,contact_phones,owner_email,owner_phone,owner_phones,advance_payment_percent,bank_name,bank_branch,bank_account_name,bank_account_number',
+            'tenant:id,business_name,business_type,logo,address,tin,contact_email,contact_phone,contact_phones,owner_email,owner_phone,owner_phones,advance_payment_percent,bank_name,bank_branch,bank_account_name,bank_account_number,show_bill_signatures,show_advance_payment,show_bank_details',
             'branch:id,name,address,phone,code',
         ]);
 
@@ -41,9 +41,12 @@ class BillShareController extends Controller
         $isGarage = (string) $bill->tenant?->business_type === BusinessTypes::GARAGE;
         $repairNote = $isGarage && $bill->isRepairNote();
         $showTechnicians = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'show_bill_technicians');
-        $showSignatures = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bill_signatures');
-        $showAdvance = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'advance_payment');
-        $showBank = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bank_details');
+        $showSignatures = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bill_signatures')
+            && (bool) $bill->tenant?->show_bill_signatures;
+        $showAdvance = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'advance_payment')
+            && (bool) $bill->tenant?->show_advance_payment;
+        $showBank = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bank_details')
+            && (bool) $bill->tenant?->show_bank_details;
         if ($bill->tenant && ! $showAdvance) {
             $bill->tenant->advance_payment_percent = null;
         }

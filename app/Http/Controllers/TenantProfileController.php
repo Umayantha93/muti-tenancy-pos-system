@@ -44,10 +44,13 @@ class TenantProfileController extends Controller
             'bank_branch' => ['nullable', 'string', 'max:120'],
             'bank_account_name' => ['nullable', 'string', 'max:160'],
             'bank_account_number' => ['nullable', 'string', 'max:40'],
+            'show_bill_signatures' => ['sometimes', 'boolean'],
+            'show_advance_payment' => ['sometimes', 'boolean'],
+            'show_bank_details' => ['sometimes', 'boolean'],
         ]);
 
-        $advanceFields = ['advance_payment_percent'];
-        $bankFields = ['bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number'];
+        $advanceFields = ['advance_payment_percent', 'show_advance_payment'];
+        $bankFields = ['bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'show_bank_details'];
         if (collect($advanceFields)->contains(fn (string $key) => array_key_exists($key, $data))
             && ! $request->user()->canAccessFeature('advance_payment')) {
             throw ValidationException::withMessages([
@@ -59,6 +62,17 @@ class TenantProfileController extends Controller
             throw ValidationException::withMessages([
                 'bank_name' => 'Bank details are not enabled for this shop.',
             ]);
+        }
+        if (array_key_exists('show_bill_signatures', $data)
+            && ! $request->user()->canAccessFeature('bill_signatures')) {
+            throw ValidationException::withMessages([
+                'show_bill_signatures' => 'Bill signatures are not enabled for this shop.',
+            ]);
+        }
+        foreach (['show_bill_signatures', 'show_advance_payment', 'show_bank_details'] as $flag) {
+            if (array_key_exists($flag, $data)) {
+                $data[$flag] = $request->boolean($flag);
+            }
         }
         foreach ([...$advanceFields, ...$bankFields] as $field) {
             if (array_key_exists($field, $data) && ($data[$field] === '' || $data[$field] === null)) {

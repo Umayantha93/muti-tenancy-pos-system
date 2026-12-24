@@ -47,6 +47,9 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'bank_branch',
     'bank_account_name',
     'bank_account_number',
+    'show_bill_signatures',
+    'show_advance_payment',
+    'show_bank_details',
 ])]
 class Tenant extends Model
 {
@@ -76,6 +79,9 @@ class Tenant extends Model
             'half_view' => 'boolean',
             'bill_sequence' => 'integer',
             'advance_payment_percent' => 'decimal:2',
+            'show_bill_signatures' => 'boolean',
+            'show_advance_payment' => 'boolean',
+            'show_bank_details' => 'boolean',
         ];
     }
 
