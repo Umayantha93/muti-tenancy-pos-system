@@ -465,6 +465,10 @@ class BillController extends Controller
         ]);
 
         $type = BusinessTypes::normalizeLegacy((string) (request()->user()?->tenant?->business_type ?? ''));
+        if ($type === BusinessTypes::GARAGE && ! $bill->isClosed()) {
+            app(BillCalculator::class)->recalculate($bill);
+            $bill->load(['items.part', 'items.employee:id,name', 'payments.receiver']);
+        }
         if ($type === BusinessTypes::WHOLESALE) {
             \App\Support\WholesaleBillView::attach($bill);
         }

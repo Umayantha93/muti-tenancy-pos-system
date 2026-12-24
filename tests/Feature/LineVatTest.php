@@ -25,7 +25,7 @@ class LineVatTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_vat_amount_comes_out_of_the_rate_and_into_the_bill_total(): void
+    public function test_garage_line_vat_comes_out_of_the_rate_and_stays_off_the_bill_summary(): void
     {
         $owner = $this->userWith(['admit_vehicle', 'admit_repair', 'billing', 'line_vat']);
         Sanctum::actingAs($owner);
@@ -36,11 +36,27 @@ class LineVatTest extends TestCase
             ->assertOk()
             ->assertJsonPath('item.line_total', '900.00')
             ->assertJsonPath('item.unit_price', '1000.00')
-            ->assertJsonPath('bill.vat_amount', '100.00')
-            ->assertJsonPath('bill.balance_due', '1000.00');
+            ->assertJsonPath('item.line_vat', '100.00')
+            ->assertJsonPath('bill.vat_amount', '0.00')
+            ->assertJsonPath('bill.balance_due', '900.00');
 
         $this->putJson("/api/bills/{$billId}/items/{$itemId}", ['line_vat' => 1001])
             ->assertStatus(422);
+    }
+
+    public function test_garage_bill_vat_still_uses_the_tenant_vat_rate(): void
+    {
+        $owner = $this->userWith(['admit_vehicle', 'admit_repair', 'billing', 'line_vat']);
+        $owner->tenant->update(['vat_registered' => true, 'vat_rate' => 18]);
+        Sanctum::actingAs($owner);
+        $billId = $this->bill();
+        $itemId = $this->labor($billId, 1000);
+
+        $this->putJson("/api/bills/{$billId}/items/{$itemId}", ['line_vat' => 100])
+            ->assertOk()
+            ->assertJsonPath('item.line_total', '900.00')
+            ->assertJsonPath('bill.vat_amount', '162.00')
+            ->assertJsonPath('bill.balance_due', '1062.00');
     }
 
     public function test_owe_in_bills_can_still_set_line_vat(): void
@@ -56,8 +72,8 @@ class LineVatTest extends TestCase
         $this->putJson("/api/bills/{$billId}/items/{$itemId}", ['line_vat' => 360])
             ->assertOk()
             ->assertJsonPath('item.line_total', '1640.00')
-            ->assertJsonPath('bill.vat_amount', '360.00')
-            ->assertJsonPath('bill.balance_due', '2000.00')
+            ->assertJsonPath('bill.vat_amount', '0.00')
+            ->assertJsonPath('bill.balance_due', '1640.00')
             ->assertJsonPath('bill.status', 'owe_in');
     }
 
