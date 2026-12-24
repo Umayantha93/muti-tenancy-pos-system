@@ -77,7 +77,7 @@ class BillItem extends Model
     }
 
     /**
-     * VAT amount taken out of this line's rate and added to the bill total.
+     * VAT amount taken out of this line's rate. Garage bills keep it on the line only.
      */
     public function vatTaken(): float
     {
