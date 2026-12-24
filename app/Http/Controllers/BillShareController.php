@@ -39,6 +39,9 @@ class BillShareController extends Controller
         $bill->vehicle?->makeHidden(['tenant_id']);
         $isPaint = BusinessTypes::usesPaintWorkspace((string) $bill->tenant?->business_type, $bill->job_kind);
         $isGarage = (string) $bill->tenant?->business_type === BusinessTypes::GARAGE;
+        if ($isGarage && ! $bill->isClosed()) {
+            app(\App\Services\BillCalculator::class)->recalculate($bill);
+        }
         $repairNote = $isGarage && $bill->isRepairNote();
         $showTechnicians = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'show_bill_technicians');
         $showSignatures = $this->tenantFeatureEnabled((int) $bill->tenant_id, 'bill_signatures')
