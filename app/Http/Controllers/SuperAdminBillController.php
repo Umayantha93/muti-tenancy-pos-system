@@ -421,7 +421,7 @@ class SuperAdminBillController extends Controller
     }
 
     /**
-     * @return array{quantity: float, unit_price: float, line_vat: float, line_discount: float, line_total: float}
+     * @return array{quantity: float, unit_price: float, line_vat: float, line_discount: float, line_extra: float, line_total: float}
      */
     private function pricedLine(BillItem $item, float $quantity, float $unitPrice): array
     {
@@ -443,13 +443,15 @@ class SuperAdminBillController extends Controller
                 'quantity' => ['The discount on this line is more than the new amount. Lower the discount first.'],
             ]);
         }
+        $extra = round(max(0, (float) ($item->line_extra ?? 0)), 2);
 
         return [
             'quantity' => $quantity,
             'unit_price' => $unitPrice,
             'line_vat' => $vat,
             'line_discount' => $discount,
-            'line_total' => round($net - $discount, 2),
+            'line_extra' => $extra,
+            'line_total' => round($net - $discount + $extra, 2),
         ];
     }
 

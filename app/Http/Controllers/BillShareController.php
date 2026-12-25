@@ -23,7 +23,7 @@ class BillShareController extends Controller
             'salesRef' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'name', 'phone']),
             'vehicle' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'tenant_id', 'number_plate', 'make', 'model', 'chassis_number', 'imei', 'tyre_size', 'axle', 'fault_description', 'asset_kind', 'appliance_type']),
             'items' => fn ($query) => $query->withoutGlobalScopes()->select([
-                'id', 'bill_id', 'type', 'description', 'included_services', 'quantity', 'unit_price', 'line_discount', 'line_total', 'is_free',
+                'id', 'bill_id', 'type', 'description', 'included_services', 'quantity', 'unit_price', 'line_discount', 'line_extra', 'line_total', 'is_free',
                 'panel_group_id', 'panel_name', 'employee_id', 'warranty_months', 'warranty_starts_on', 'warranty_until',
             ]),
             'payments' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'bill_id', 'amount', 'method', 'paid_at']),
@@ -255,7 +255,7 @@ class BillShareController extends Controller
             'description' => $item->description,
             'included_services' => $item->included_services,
             'quantity' => $hideHours ? null : $item->quantity,
-            'unit_price' => $hideRate ? null : $item->unit_price,
+            'unit_price' => $hideRate ? null : ($item->extraAmount() > 0 ? number_format($item->customerUnitPrice(), 2, '.', '') : $item->unit_price),
             'line_discount' => $hideAmounts ? null : $item->line_discount,
             'is_free' => (bool) $item->is_free,
             'line_total' => $hideAmounts ? null : ($item->is_free ? '0.00' : $item->line_total),
