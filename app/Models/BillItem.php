@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'discount_percent',
     'line_vat',
     'line_discount',
+    'line_extra',
     'purchase_unit_cost',
     'purchase_expense_id',
     'line_total',
@@ -49,6 +50,7 @@ class BillItem extends Model
             'discount_percent' => 'decimal:2',
             'line_vat' => 'decimal:2',
             'line_discount' => 'decimal:2',
+            'line_extra' => 'decimal:2',
             'purchase_unit_cost' => 'decimal:2',
             'line_total' => 'decimal:2',
             'is_free' => 'boolean',
@@ -86,6 +88,30 @@ class BillItem extends Model
         }
 
         return round(max(0, (float) ($this->line_vat ?? 0)), 2);
+    }
+
+    /**
+     * Hidden EXTRA added to this line. Printed and shared bills fold it into the rate.
+     */
+    public function extraAmount(): float
+    {
+        if ($this->is_free || in_array($this->type, ['discount', 'customer_part', 'advance'], true)) {
+            return 0.0;
+        }
+
+        return round(max(0, (float) ($this->line_extra ?? 0)), 2);
+    }
+
+    public function customerUnitPrice(): float
+    {
+        $quantity = (float) $this->quantity;
+        $extra = $this->extraAmount();
+        $unit = (float) $this->unit_price;
+        if ($extra > 0 && $quantity > 0) {
+            $unit = round((($unit * $quantity) + $extra) / $quantity, 2);
+        }
+
+        return $unit;
     }
 
     public function sellsBelowCost(): bool

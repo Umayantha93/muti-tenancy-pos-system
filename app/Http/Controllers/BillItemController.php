@@ -53,6 +53,7 @@ class BillItemController extends Controller
             'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'line_vat' => ['nullable', 'numeric', 'min:0'],
             'line_discount' => ['nullable', 'numeric', 'min:0'],
+            'line_extra' => ['nullable', 'numeric', 'min:0'],
             'warranty_months' => ['nullable', 'integer', 'min:0', 'max:120'],
             'warranty_starts_on' => ['nullable', 'date'],
             'warranty_until' => ['nullable', 'date'],
@@ -238,11 +239,12 @@ class BillItemController extends Controller
             'quantity' => ['sometimes', 'numeric', 'gt:0'],
             'unit_price' => ['sometimes', 'numeric', 'min:0'],
             'line_discount' => ['sometimes', 'numeric', 'min:0'],
+            'line_extra' => ['sometimes', 'numeric', 'min:0'],
             'is_free' => ['sometimes', 'boolean'],
             'employee_id' => ['sometimes', 'nullable', 'integer', Rule::exists('employees', 'id')->where('tenant_id', $request->user()->tenant_id)],
         ]);
 
-        if (array_key_exists('employee_id', $data) && ! array_key_exists('quantity', $data) && ! array_key_exists('unit_price', $data) && ! array_key_exists('line_discount', $data)) {
+        if (array_key_exists('employee_id', $data) && ! array_key_exists('quantity', $data) && ! array_key_exists('unit_price', $data) && ! array_key_exists('line_discount', $data) && ! array_key_exists('line_extra', $data)) {
             $this->assignLineTechnician($bill, $item, $data['employee_id'] ?? null);
 
             return response()->json([
@@ -256,6 +258,7 @@ class BillItemController extends Controller
             && ! array_key_exists('quantity', $data)
             && ! array_key_exists('unit_price', $data)
             && ! array_key_exists('line_discount', $data)
+            && ! array_key_exists('line_extra', $data)
         ) {
             abort_unless($request->user()->canAccessFeature('free_service'), 403, 'Free lines are not enabled for this account.');
             abort_if(in_array($item->type, ['discount', 'customer_part', 'advance'], true), 422, 'This line cannot be free.');
@@ -272,12 +275,26 @@ class BillItemController extends Controller
             ]);
         }
 
-        if (array_key_exists('line_discount', $data) && ! array_key_exists('quantity', $data) && ! array_key_exists('unit_price', $data)) {
+        if (array_key_exists('line_discount', $data) && ! array_key_exists('quantity', $data) && ! array_key_exists('unit_price', $data) && ! array_key_exists('line_extra', $data)) {
             abort_unless($request->user()->canAccessFeature('line_discounts'), 403, 'Line discounts are not enabled for this account.');
             abort_if(in_array($item->type, ['discount', 'customer_part', 'advance'], true), 422, 'This line cannot take a discount.');
 
             DB::transaction(function () use ($data, $bill, $item, $calculator) {
                 $item->update($this->pricedLine($item, (float) $item->quantity, (float) $item->unit_price, (float) $data['line_discount']));
+                $calculator->recalculate($bill);
+            });
+
+            return response()->json([
+                'item' => $item->fresh(),
+                'bill' => $bill->fresh()->load(['customer', 'vehicle', 'items.part', 'payments', 'employees:id,name,position,commission_percent']),
+            ]);
+        }
+
+        if (array_key_exists('line_extra', $data) && ! array_key_exists('quantity', $data) && ! array_key_exists('unit_price', $data) && ! array_key_exists('line_discount', $data)) {
+            $this->assertCanUseLineExtra($request, $item);
+
+            DB::transaction(function () use ($data, $bill, $item, $calculator) {
+                $item->update($this->pricedLine($item, (float) $item->quantity, (float) $item->unit_price, null, null, (float) $data['line_extra']));
                 $calculator->recalculate($bill);
             });
 
@@ -293,12 +310,16 @@ class BillItemController extends Controller
         if ($item->type !== 'labor' && ! $editableService) {
             abort(422, 'Only labor lines can be updated on this bill.');
         }
+        if (array_key_exists('line_extra', $data)) {
+            $this->assertCanUseLineExtra($request, $item);
+        }
 
         DB::transaction(function () use ($data, $bill, $item, $calculator) {
             $quantity = (float) ($data['quantity'] ?? $item->quantity);
             $unitPrice = (float) ($data['unit_price'] ?? $item->unit_price);
             $discount = array_key_exists('line_discount', $data) ? (float) $data['line_discount'] : null;
-            $item->update($this->pricedLine($item, $quantity, $unitPrice, $discount));
+            $extra = array_key_exists('line_extra', $data) ? (float) $data['line_extra'] : null;
+            $item->update($this->pricedLine($item, $quantity, $unitPrice, $discount, null, $extra));
             $calculator->recalculate($bill);
         });
 
@@ -506,9 +527,31 @@ class BillItemController extends Controller
     }
 
     /**
-     * @return array{quantity: float, unit_price: float, line_vat: float, line_discount: float, line_total: float}
+     * @param  array<string, mixed>  $data
      */
-    private function pricedLine(BillItem $item, float $quantity, float $unitPrice, ?float $lineDiscount = null, ?float $lineVat = null): array
+    private function lineExtraAmount(array $data, Request $request): float
+    {
+        if (! isset($data['line_extra']) || $data['line_extra'] === null || $data['line_extra'] === '') {
+            return 0.0;
+        }
+        $this->assertCanUseLineExtra($request, null, (string) ($data['type'] ?? ''));
+
+        return round(max(0, (float) $data['line_extra']), 2);
+    }
+
+    private function assertCanUseLineExtra(Request $request, ?BillItem $item = null, ?string $type = null): void
+    {
+        $shopType = BusinessTypes::normalizeLegacy((string) ($request->user()?->tenant?->business_type ?? ''));
+        abort_unless($shopType === BusinessTypes::CCTV, 403, 'Line extra is only for CCTV shops.');
+        abort_unless($request->user()?->canAccessFeature('line_extra'), 403, 'Line extra is not enabled for this account.');
+        $lineType = $type ?? (string) ($item?->type ?? '');
+        abort_if(in_array($lineType, ['discount', 'customer_part', 'advance'], true), 422, 'This line cannot take extra.');
+    }
+
+    /**
+     * @return array{quantity: float, unit_price: float, line_vat: float, line_discount: float, line_extra: float, line_total: float}
+     */
+    private function pricedLine(BillItem $item, float $quantity, float $unitPrice, ?float $lineDiscount = null, ?float $lineVat = null, ?float $lineExtra = null): array
     {
         $gross = round($unitPrice * $quantity, 2);
         $percent = (float) ($item->discount_percent ?? 0);
@@ -518,13 +561,15 @@ class BillItemController extends Controller
         $vatAmount = $this->cappedDiscount($gross, $lineVat ?? (float) ($item->line_vat ?? 0), 'VAT');
         $net = round($gross - $vatAmount, 2);
         $discount = $this->cappedDiscount($net, $lineDiscount ?? (float) $item->line_discount);
+        $extra = round(max(0, $lineExtra ?? (float) ($item->line_extra ?? 0)), 2);
 
         return [
             'quantity' => $quantity,
             'unit_price' => $unitPrice,
             'line_vat' => $vatAmount,
             'line_discount' => $discount,
-            'line_total' => round($net - $discount, 2),
+            'line_extra' => $extra,
+            'line_total' => round($net - $discount + $extra, 2),
         ];
     }
 
@@ -534,6 +579,7 @@ class BillItemController extends Controller
             && ! $request->exists('quantity')
             && ! $request->exists('unit_price')
             && ! $request->exists('line_discount')
+            && ! $request->exists('line_extra')
             && ! $request->exists('employee_id')
             && ! $request->exists('is_free');
     }
@@ -722,6 +768,8 @@ class BillItemController extends Controller
             $lineTotal = round($lineTotal - $vatAmount, 2);
             $lineDiscount = $this->lineDiscountAmount($data, $request, $lineTotal);
             $lineTotal = round($lineTotal - $lineDiscount, 2);
+            $lineExtra = $this->lineExtraAmount($data, $request);
+            $lineTotal = round($lineTotal + $lineExtra, 2);
             $created = $bill->items()->create([
                 'part_id' => $part?->id,
                 'service_addon_id' => $data['service_addon_id'] ?? null,
@@ -738,6 +786,7 @@ class BillItemController extends Controller
                 'discount_percent' => $discountPercent,
                 'line_vat' => $vatAmount,
                 'line_discount' => $lineDiscount,
+                'line_extra' => $lineExtra,
                 'purchase_unit_cost' => $purchaseUnitCost,
                 'purchase_expense_id' => $expense?->id,
                 'line_total' => $lineTotal,
