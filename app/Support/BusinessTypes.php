@@ -89,7 +89,7 @@ class BusinessTypes
             self::CCTV => array_merge([
                 'admit_site', 'parts_inventory', 'inventory_edit', 'suppliers', 'warranties',
                 'job_bookings', 'job_photos', 'job_videos', 'job_commissions', 'show_bill_technicians', 'comeback_repair',
-                'serial_inventory',
+                'serial_inventory', 'line_extra',
             ], $inventoryExtras, $shared),
             self::DELIVERY => array_merge([
                 'delivery_orders', 'delivery_lorries', 'delivery_rates',
@@ -135,7 +135,7 @@ class BusinessTypes
             self::CLOTHING => ['customer_display', 'cash_up', 'line_discounts', 'line_vat', 'sold_inventory_report', ...$whatsapp],
             self::CCTV => [
                 'job_photos', 'job_videos', 'job_commissions', 'show_bill_technicians', 'comeback_repair',
-                'line_discounts', 'line_vat', 'job_bookings', 'serial_inventory', 'sold_inventory_report',
+                'line_discounts', 'line_vat', 'line_extra', 'job_bookings', 'serial_inventory', 'sold_inventory_report',
                 ...$inventoryExtras, 'cash_up', ...$whatsapp,
             ],
             self::DELIVERY => ['cash_up', 'line_discounts', 'line_vat', 'sold_inventory_report', 'bill_profits', ...$whatsapp],
@@ -526,6 +526,7 @@ class BusinessTypes
             'show_bill_technicians' => 'billing',
             'line_discounts' => 'billing',
             'line_vat' => 'billing',
+            'line_extra' => 'billing',
             'serial_inventory' => 'parts_inventory',
             'inventory_edit' => 'parts_inventory',
             'bill_whatsapp' => 'billing',
@@ -555,7 +556,7 @@ class BusinessTypes
         return match ($key) {
             'admit_repair', 'admit_service', 'admit_paint', 'admit_appliance', 'job_board', 'owner_bill_sms', 'admit_photos' => ['admit_vehicle'],
             'admit_combined' => ['admit_vehicle', 'admit_repair', 'admit_service'],
-            'job_photos', 'job_videos', 'job_progress', 'bill_sms', 'job_commissions', 'free_service', 'comeback_repair', 'show_bill_technicians', 'line_discounts', 'line_vat' => ['billing'],
+            'job_photos', 'job_videos', 'job_progress', 'bill_sms', 'job_commissions', 'free_service', 'comeback_repair', 'show_bill_technicians', 'line_discounts', 'line_vat', 'line_extra' => ['billing'],
             'sold_inventory_report' => ['reports'],
             'service_reminders' => ['billing', 'bill_sms', 'admit_service'],
             'service_ops_report' => ['admit_service'],
@@ -628,7 +629,7 @@ class BusinessTypes
             unset($set['customer_display']);
         }
         if (! isset($set['billing'])) {
-            unset($set['bill_whatsapp'], $set['advance_payment'], $set['bill_signatures'], $set['bank_details'], $set['bill_sms'], $set['service_reminders'], $set['job_photos'], $set['job_videos'], $set['job_progress'], $set['job_commissions'], $set['free_service'], $set['comeback_repair'], $set['show_bill_technicians'], $set['line_discounts'], $set['line_vat']);
+            unset($set['bill_whatsapp'], $set['advance_payment'], $set['bill_signatures'], $set['bank_details'], $set['bill_sms'], $set['service_reminders'], $set['job_photos'], $set['job_videos'], $set['job_progress'], $set['job_commissions'], $set['free_service'], $set['comeback_repair'], $set['show_bill_technicians'], $set['line_discounts'], $set['line_vat'], $set['line_extra']);
         }
         if (! isset($set['reports'])) {
             unset($set['sold_inventory_report']);
