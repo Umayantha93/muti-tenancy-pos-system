@@ -25,16 +25,21 @@ class SuperAdminTenantController extends Controller
 {
     public function dashboard(): JsonResponse
     {
-        $signups = Tenant::withTrashed()->oldest()->get(['created_at'])
+        $activeTenants = Tenant::query()->where('status', 'active');
+        $signups = (clone $activeTenants)->oldest()->get(['created_at'])
             ->groupBy(fn (Tenant $tenant) => $tenant->created_at->format('Y-m'))
             ->map(fn ($tenants, $period) => ['period' => $period, 'total' => $tenants->count()])
             ->values();
+        $activeCount = (clone $activeTenants)->count();
 
         return response()->json([
-            'total_tenants' => Tenant::withTrashed()->count(),
-            'active_tenants' => Tenant::where('status', 'active')->count(),
+            'total_tenants' => $activeCount,
+            'active_tenants' => $activeCount,
             'inactive_tenants' => Tenant::where('status', 'inactive')->count(),
-            'total_users' => User::whereNotNull('tenant_id')->count(),
+            'total_users' => User::query()
+                ->whereNotNull('tenant_id')
+                ->whereHas('tenant', fn ($query) => $query->where('status', 'active'))
+                ->count(),
             'signups' => $signups,
         ]);
     }
