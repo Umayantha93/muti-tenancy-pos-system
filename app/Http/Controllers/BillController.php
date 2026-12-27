@@ -1286,7 +1286,7 @@ class BillController extends Controller
             return true;
         }
 
-        $charges = $bill->items()->whereIn('type', BusinessTypes::chargeItemTypes());
+        $charges = $bill->items()->whereIn('type', BusinessTypes::chargeItemTypes())->where('shop_use', false);
 
         return (clone $charges)->where('is_free', true)->exists()
             && ! (clone $charges)->where('is_free', false)->where('line_total', '>', 0)->exists();

@@ -84,6 +84,7 @@ class SoldInventoryReportController extends Controller
                 'part:id,name',
             ])
             ->whereIn('type', ['part', 'product'])
+            ->where('shop_use', false)
             ->whereHas('bill', function ($query) use ($from, $to) {
                 BranchQuery::constrain($query)
                     ->whereDate('admission_date', '>=', $from)

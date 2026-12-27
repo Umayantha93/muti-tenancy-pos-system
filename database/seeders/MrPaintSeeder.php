@@ -552,6 +552,7 @@ class MrPaintSeeder extends Seeder
                 'unit_price' => $unit,
                 'line_total' => round($unit * $qty, 2),
                 'purchase_unit_cost' => $part->cost_price,
+                'shop_use' => true,
             ]);
         }
 

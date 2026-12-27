@@ -59,6 +59,7 @@ class BillItemController extends Controller
             'warranty_until' => ['nullable', 'date'],
             'serials' => ['nullable', 'array'],
             'serials.*' => ['string', 'max:40'],
+            'shop_use' => ['sometimes', 'boolean'],
         ]);
 
         if (BusinessTypes::usesStoreCounter($businessType) && ($data['type'] ?? '') === 'labor') {
@@ -86,6 +87,7 @@ class BillItemController extends Controller
         }
 
         $data['section'] = $this->resolveSection($bill, $data);
+        $data['shop_use'] = $this->resolvedShopUse($request, $bill, $data);
         $this->guardAcServiceAddon($bill, $data);
         $this->assertAssignableTechnician($bill, (string) $data['type'], $data['employee_id'] ?? null);
         $lineCatalog = $this->lineCatalog($request, $bill);
@@ -94,7 +96,7 @@ class BillItemController extends Controller
         if (($data['type'] ?? '') === 'discount' || ! empty($data['discount_type_id'])) {
             $chargeSubtotal = (float) $bill->items()
                 ->get()
-                ->filter(fn (BillItem $item) => in_array(BusinessTypes::billItemKind($item->type), ['charge', 'stock'], true) && ! $item->is_free)
+                ->filter(fn (BillItem $item) => in_array(BusinessTypes::billItemKind($item->type), ['charge', 'stock'], true) && ! $item->is_free && ! $item->shop_use)
                 ->sum(fn (BillItem $item) => (float) $item->line_total);
             $data = DiscountType::applyToItemPayload($data, (int) $request->user()->tenant_id, $chargeSubtotal);
         }
@@ -144,6 +146,7 @@ class BillItemController extends Controller
             'materials' => ['nullable', 'array'],
             'materials.*.part_id' => ['required', Rule::exists('parts', 'id')->where('tenant_id', $tenantId)],
             'materials.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'materials.*.shop_use' => ['sometimes', 'boolean'],
         ]);
 
         $labor = $data['labor'] ?? [];
@@ -158,7 +161,7 @@ class BillItemController extends Controller
         $panelName = trim($data['panel_name']);
         $groupId = (string) Str::uuid();
 
-        $items = DB::transaction(function () use ($labor, $materials, $bill, $calculator, $request, $tenantId, $typeMeta, $panelName, $groupId) {
+        $items = DB::transaction(function () use ($labor, $materials, $bill, $calculator, $request, $tenantId, $typeMeta, $panelName, $groupId, $businessType) {
             $created = [];
             $laborIds = collect($labor)->pluck('labor_item_id')->filter()->unique()->all();
             $laborItems = $laborIds === []
@@ -207,6 +210,12 @@ class BillItemController extends Controller
                     'quantity' => $row['quantity'],
                     'panel_group_id' => $groupId,
                     'panel_name' => $panelName,
+                    'shop_use' => $this->resolvedShopUse($request, $bill, [
+                        'type' => 'part',
+                        'shop_use' => array_key_exists('shop_use', $row)
+                            ? $row['shop_use']
+                            : (BusinessTypes::normalizeLegacy($businessType) === BusinessTypes::PAINT),
+                    ]),
                 ];
                 $this->assertLineReady($payload, $typeMeta);
                 $created[] = $this->createLine($bill, $payload, $request, $stock);
@@ -241,8 +250,34 @@ class BillItemController extends Controller
             'line_discount' => ['sometimes', 'numeric', 'min:0'],
             'line_extra' => ['sometimes', 'numeric', 'min:0'],
             'is_free' => ['sometimes', 'boolean'],
+            'shop_use' => ['sometimes', 'boolean'],
             'employee_id' => ['sometimes', 'nullable', 'integer', Rule::exists('employees', 'id')->where('tenant_id', $request->user()->tenant_id)],
         ]);
+
+        if (
+            array_key_exists('shop_use', $data)
+            && ! array_key_exists('quantity', $data)
+            && ! array_key_exists('unit_price', $data)
+            && ! array_key_exists('line_discount', $data)
+            && ! array_key_exists('line_extra', $data)
+            && ! array_key_exists('is_free', $data)
+        ) {
+            $shopUse = $this->resolvedShopUse($request, $bill, [
+                'type' => $item->type,
+                'shop_use' => $data['shop_use'],
+            ]);
+            abort_if((float) $bill->amount_paid > 0, 422, 'Remove the payment before changing shop use.');
+
+            DB::transaction(function () use ($shopUse, $bill, $item, $calculator) {
+                $item->update(['shop_use' => $shopUse]);
+                $calculator->recalculate($bill);
+            });
+
+            return response()->json([
+                'item' => $item->fresh(),
+                'bill' => $bill->fresh()->load(['customer', 'vehicle', 'items.part', 'payments', 'employees:id,name,position,commission_percent']),
+            ]);
+        }
 
         if (array_key_exists('employee_id', $data) && ! array_key_exists('quantity', $data) && ! array_key_exists('unit_price', $data) && ! array_key_exists('line_discount', $data) && ! array_key_exists('line_extra', $data)) {
             $this->assignLineTechnician($bill, $item, $data['employee_id'] ?? null);
@@ -277,7 +312,7 @@ class BillItemController extends Controller
 
         if (array_key_exists('line_discount', $data) && ! array_key_exists('quantity', $data) && ! array_key_exists('unit_price', $data) && ! array_key_exists('line_extra', $data)) {
             abort_unless($request->user()->canAccessFeature('line_discounts'), 403, 'Line discounts are not enabled for this account.');
-            abort_if(in_array($item->type, ['discount', 'customer_part', 'advance'], true), 422, 'This line cannot take a discount.');
+            abort_if(in_array($item->type, ['discount', 'customer_part', 'advance'], true) || $item->shop_use, 422, 'This line cannot take a discount.');
 
             DB::transaction(function () use ($data, $bill, $item, $calculator) {
                 $item->update($this->pricedLine($item, (float) $item->quantity, (float) $item->unit_price, (float) $data['line_discount']));
@@ -406,6 +441,24 @@ class BillItemController extends Controller
         $assigned = $bill->employees()->where('employees.id', $employeeId)->first();
 
         return $assigned?->pivot->commission_deducted_at !== null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function resolvedShopUse(Request $request, Bill $bill, array $data): bool
+    {
+        $requested = filter_var($data['shop_use'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if (! $requested) {
+            return false;
+        }
+
+        $type = BusinessTypes::normalizeLegacy((string) ($request->user()?->tenant?->business_type ?? ''));
+        abort_unless($type === BusinessTypes::PAINT, 422, 'Shop use is only available on paint shops.');
+        abort_unless(($data['type'] ?? '') === 'part', 422, 'Shop use is only available on inventory lines.');
+        abort_if($bill->job_kind === Bill::JOB_KIND_PARTS_SALE, 422, 'Counter sales cannot be marked as shop use.');
+
+        return true;
     }
 
     private function lineCatalog(Request $request, Bill $bill): string
@@ -581,13 +634,14 @@ class BillItemController extends Controller
             && ! $request->exists('line_discount')
             && ! $request->exists('line_extra')
             && ! $request->exists('employee_id')
-            && ! $request->exists('is_free');
+            && ! $request->exists('is_free')
+            && ! $request->exists('shop_use');
     }
 
     private function saveLineVat(Request $request, Bill $bill, BillItem $item, BillCalculator $calculator): JsonResponse
     {
         abort_unless($request->user()?->canAccessFeature('line_vat'), 403, 'Line VAT is not enabled for this account.');
-        abort_if(in_array($item->type, ['discount', 'customer_part', 'advance'], true), 422, 'This line cannot take VAT.');
+        abort_if(in_array($item->type, ['discount', 'customer_part', 'advance'], true) || $item->shop_use, 422, 'This line cannot take VAT.');
 
         $data = $request->validate([
             'line_vat' => ['required', 'numeric', 'min:0'],
@@ -764,11 +818,12 @@ class BillItemController extends Controller
             if ($discountPercent !== null && $discountPercent > 0) {
                 $lineTotal = round($lineTotal * (1 - ($discountPercent / 100)), 2);
             }
-            $vatAmount = $this->lineVatAmount($data, $request, $lineTotal);
+            $shopUse = filter_var($data['shop_use'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $vatAmount = $shopUse ? 0.0 : $this->lineVatAmount($data, $request, $lineTotal);
             $lineTotal = round($lineTotal - $vatAmount, 2);
-            $lineDiscount = $this->lineDiscountAmount($data, $request, $lineTotal);
+            $lineDiscount = $shopUse ? 0.0 : $this->lineDiscountAmount($data, $request, $lineTotal);
             $lineTotal = round($lineTotal - $lineDiscount, 2);
-            $lineExtra = $this->lineExtraAmount($data, $request);
+            $lineExtra = $shopUse ? 0.0 : $this->lineExtraAmount($data, $request);
             $lineTotal = round($lineTotal + $lineExtra, 2);
             $created = $bill->items()->create([
                 'part_id' => $part?->id,
@@ -783,13 +838,14 @@ class BillItemController extends Controller
                 'included_services' => $data['included_services'] ?? null,
                 'quantity' => $layerQty,
                 'unit_price' => $unitPrice,
-                'discount_percent' => $discountPercent,
+                'discount_percent' => $shopUse ? null : $discountPercent,
                 'line_vat' => $vatAmount,
                 'line_discount' => $lineDiscount,
                 'line_extra' => $lineExtra,
                 'purchase_unit_cost' => $purchaseUnitCost,
                 'purchase_expense_id' => $expense?->id,
                 'line_total' => $lineTotal,
+                'shop_use' => $shopUse,
                 ...$warranty,
             ]);
             $item ??= $created;

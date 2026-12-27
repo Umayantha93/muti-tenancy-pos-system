@@ -23,7 +23,7 @@ class BillShareController extends Controller
             'salesRef' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'name', 'phone']),
             'vehicle' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'tenant_id', 'number_plate', 'make', 'model', 'chassis_number', 'imei', 'tyre_size', 'axle', 'fault_description', 'asset_kind', 'appliance_type']),
             'items' => fn ($query) => $query->withoutGlobalScopes()->select([
-                'id', 'bill_id', 'type', 'description', 'included_services', 'quantity', 'unit_price', 'line_discount', 'line_extra', 'line_total', 'is_free',
+                'id', 'bill_id', 'type', 'description', 'included_services', 'quantity', 'unit_price', 'line_discount', 'line_extra', 'line_total', 'is_free', 'shop_use',
                 'panel_group_id', 'panel_name', 'employee_id', 'warranty_months', 'warranty_starts_on', 'warranty_until',
             ]),
             'payments' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'bill_id', 'amount', 'method', 'paid_at']),
@@ -97,7 +97,10 @@ class BillShareController extends Controller
             'vehicle' => $bill->vehicle,
             'items' => $isPaint
                 ? $this->paintCustomerItems($bill->items, $repairNote, $showTechnicians)
-                : $bill->items->map(fn ($item) => $this->shareItem($item, $item->type === 'labor', $repairNote, $showTechnicians)),
+                : $bill->items
+                    ->reject(fn ($item) => (bool) $item->shop_use)
+                    ->map(fn ($item) => $this->shareItem($item, $item->type === 'labor', $repairNote, $showTechnicians))
+                    ->values(),
             'payments' => $repairNote ? [] : $bill->payments,
             'photos' => $bill->photos->map(fn (BillPhoto $photo) => [
                 'id' => $photo->id,
@@ -199,15 +202,21 @@ class BillShareController extends Controller
         $rows = [];
 
         foreach ($items as $item) {
+            if ($item->shop_use) {
+                continue;
+            }
             $groupId = $item->panel_group_id;
             if ($groupId) {
                 if (isset($seen[$groupId])) {
                     continue;
                 }
                 $seen[$groupId] = true;
-                $members = $items->where('panel_group_id', $groupId);
-                $total = round((float) $members->sum(fn ($line) => $line->is_free ? 0 : (float) $line->line_total), 2);
+                $members = $items->where('panel_group_id', $groupId)->reject(fn ($line) => (bool) $line->shop_use);
                 $first = $members->first();
+                if (! $first) {
+                    continue;
+                }
+                $total = round((float) $members->sum(fn ($line) => $line->is_free ? 0 : (float) $line->line_total), 2);
                 $row = [
                     'id' => $first->id,
                     'bill_id' => $first->bill_id,
