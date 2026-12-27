@@ -139,15 +139,17 @@ class BillProfitAnalyzer
                 $discounts += (float) $item->line_total;
                 continue;
             }
-            $revenue = $bill->customerChargeWaived() || $item->is_free ? 0.0 : (float) $item->line_total;
+            $revenue = $bill->customerChargeWaived() || $item->is_free || $item->shop_use ? 0.0 : (float) $item->line_total;
             $cogs = in_array($item->type, ['part', 'product'], true)
                 ? (float) ($item->purchase_unit_cost ?? $item->part?->cost_price ?? 0) * (float) $item->quantity
                 : 0.0;
-            $section = $item->section ?: match ($item->type) {
-                'service_addon', 'service', 'charge' => 'service',
-                'labor' => 'repair',
-                default => $bill->job_kind === Bill::JOB_KIND_SERVICE ? 'service' : 'repair',
-            };
+            $section = $item->shop_use
+                ? 'repair'
+                : ($item->section ?: match ($item->type) {
+                    'service_addon', 'service', 'charge' => 'service',
+                    'labor' => 'repair',
+                    default => $bill->job_kind === Bill::JOB_KIND_SERVICE ? 'service' : 'repair',
+                });
             if ($section === 'service') {
                 $serviceRevenue += $revenue;
                 $serviceCogs += $cogs;
@@ -249,7 +251,7 @@ class BillProfitAnalyzer
             $restockQty = (float) ($itemRefund['restock_qty'] ?? 0);
             $refundedQty = (float) ($itemRefund['qty'] ?? 0);
             $lineCogs = round($unitCost * max(0.0, $quantity - $restockQty), 2);
-            $free = $bill->customerChargeWaived() || (bool) $item->is_free;
+            $free = $bill->customerChargeWaived() || (bool) $item->is_free || (bool) $item->shop_use;
             $lineRevenue = ($free || $isDiscount) ? 0.0 : max(0.0, round((float) $item->line_total - $lineRefundRevenue, 2));
             if ($isDiscount && ! $free) {
                 $discounts += (float) $item->line_total;
@@ -261,12 +263,12 @@ class BillProfitAnalyzer
             $lines[] = [
                 'id' => $item->id,
                 'type' => $item->type,
-                'bucket' => $isDiscount ? 'discount' : (in_array($item->type, ['part', 'product'], true) ? 'goods' : 'work'),
-                'section' => $isDiscount ? 'discount' : ($item->section ?: match ($item->type) {
+                'bucket' => $isDiscount ? 'discount' : ($item->shop_use ? 'work' : (in_array($item->type, ['part', 'product'], true) ? 'goods' : 'work')),
+                'section' => $isDiscount ? 'discount' : ($item->shop_use ? 'repair' : ($item->section ?: match ($item->type) {
                     'service_addon', 'service', 'charge' => 'service',
                     'labor' => 'repair',
                     default => $bill->job_kind === Bill::JOB_KIND_SERVICE ? 'service' : 'repair',
-                }),
+                })),
                 'description' => $item->description,
                 'quantity' => $item->quantity,
                 'unit_price' => $item->unit_price,

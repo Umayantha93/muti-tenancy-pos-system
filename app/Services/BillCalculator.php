@@ -14,6 +14,7 @@ class BillCalculator
         $charges = (float) $bill->items()
             ->whereIn('type', BusinessTypes::chargeItemTypes())
             ->where('is_free', false)
+            ->where('shop_use', false)
             ->sum('line_total');
         $discounts = (float) $bill->items()->whereIn('type', BusinessTypes::discountItemTypes())->sum('line_total');
         $advances = (float) $bill->items()->where('type', 'advance')->sum('line_total');
