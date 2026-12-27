@@ -30,6 +30,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'purchase_expense_id',
     'line_total',
     'is_free',
+    'shop_use',
     'commission_amount',
     'warranty_months',
     'warranty_starts_on',
@@ -54,6 +55,7 @@ class BillItem extends Model
             'purchase_unit_cost' => 'decimal:2',
             'line_total' => 'decimal:2',
             'is_free' => 'boolean',
+            'shop_use' => 'boolean',
             'commission_amount' => 'decimal:2',
             'warranty_months' => 'integer',
             'warranty_starts_on' => 'date:Y-m-d',
@@ -78,12 +80,22 @@ class BillItem extends Model
         return in_array($this->type, self::COMMISSION_TYPES, true);
     }
 
+    public function isShopUse(): bool
+    {
+        return (bool) $this->shop_use;
+    }
+
+    public function customerChargeWaivedOnLine(): bool
+    {
+        return (bool) $this->is_free || $this->isShopUse();
+    }
+
     /**
      * VAT amount taken out of this line's rate. Garage bills keep it on the line only.
      */
     public function vatTaken(): float
     {
-        if ($this->is_free || in_array($this->type, ['discount', 'customer_part', 'advance'], true)) {
+        if ($this->customerChargeWaivedOnLine() || in_array($this->type, ['discount', 'customer_part', 'advance'], true)) {
             return 0.0;
         }
 
@@ -95,7 +107,7 @@ class BillItem extends Model
      */
     public function extraAmount(): float
     {
-        if ($this->is_free || in_array($this->type, ['discount', 'customer_part', 'advance'], true)) {
+        if ($this->customerChargeWaivedOnLine() || in_array($this->type, ['discount', 'customer_part', 'advance'], true)) {
             return 0.0;
         }
 
@@ -116,7 +128,7 @@ class BillItem extends Model
 
     public function sellsBelowCost(): bool
     {
-        if ($this->purchase_unit_cost === null || in_array($this->type, ['discount', 'customer_part', 'advance'], true)) {
+        if ($this->isShopUse() || $this->purchase_unit_cost === null || in_array($this->type, ['discount', 'customer_part', 'advance'], true)) {
             return false;
         }
 

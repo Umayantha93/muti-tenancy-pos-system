@@ -67,6 +67,7 @@ class BillRefundController extends Controller
             $chargeTotal = (float) BillItem::query()
                 ->where('bill_id', $locked->id)
                 ->where('is_free', false)
+                ->where('shop_use', false)
                 ->whereIn('type', BusinessTypes::chargeItemTypes())
                 ->sum('line_total');
             $discountTotal = (float) BillItem::query()
@@ -126,7 +127,7 @@ class BillRefundController extends Controller
                 }
 
                 $fullAmount = 0.0;
-                if (! $item->is_free && $chargeTotal > 0 && (float) $item->quantity > 0) {
+                if (! $item->is_free && ! $item->shop_use && $chargeTotal > 0 && (float) $item->quantity > 0) {
                     $fullAmount = round(((float) $item->line_total / $chargeTotal) * $netBill, 2);
                 }
                 $priorAmount = round((float) ($alreadyRefunded->get($itemId)?->amount ?? 0), 2);

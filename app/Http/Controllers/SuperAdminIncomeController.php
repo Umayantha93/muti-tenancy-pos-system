@@ -19,8 +19,11 @@ class SuperAdminIncomeController extends Controller
         $year = (int) ($data['year'] ?? now()->year);
         $month = isset($data['month']) ? (int) $data['month'] : null;
 
+        $activeTenant = fn ($query) => $query->where('status', 'active');
+
         $payments = TenantFeePayment::query()
             ->with('tenant:id,business_name,status,payment_plan,plan_amount')
+            ->whereHas('tenant', $activeTenant)
             ->where('year', $year)
             ->when($month, fn ($query) => $query->where('month', $month))
             ->orderByDesc('paid_at')
@@ -29,6 +32,7 @@ class SuperAdminIncomeController extends Controller
 
         $setupPayments = TenantSetupFeePayment::query()
             ->with('tenant:id,business_name,status,setup_fee_amount')
+            ->whereHas('tenant', $activeTenant)
             ->whereYear('paid_at', $year)
             ->when($month, fn ($query) => $query->whereMonth('paid_at', $month))
             ->orderByDesc('paid_at')
@@ -67,6 +71,7 @@ class SuperAdminIncomeController extends Controller
         $outstandingMonth = $month ?? ($year === (int) now()->year ? (int) now()->month : null);
         $paidTenantIds = $outstandingMonth
             ? TenantFeePayment::query()
+                ->whereHas('tenant', $activeTenant)
                 ->where('year', $year)
                 ->where('month', $outstandingMonth)
                 ->pluck('tenant_id')

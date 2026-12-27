@@ -195,8 +195,10 @@ class PaintShopTenantTest extends TestCase
         $this->assertSame('Front bumper', $created['items'][0]['panel_name']);
         $this->assertSame($created['items'][0]['panel_group_id'], $created['items'][1]['panel_group_id']);
         $this->assertSame('10500.00', collect($created['items'])->firstWhere('type', 'labor')['line_total']);
+        $this->assertTrue((bool) collect($created['items'])->firstWhere('type', 'part')['shop_use']);
         $this->assertSame('3960.00', collect($created['items'])->firstWhere('type', 'part')['line_total']);
         $this->assertEquals(3020, $primer->fresh()->stock_qty);
+        $this->assertSame('10500.00', Bill::query()->findOrFail($billId)->subtotal);
 
         $token = Bill::withoutGlobalScopes()->findOrFail($billId)->share_token;
         $shared = $this->getJson('/api/bills/shared/'.$token)->assertOk()->json();
@@ -206,7 +208,7 @@ class PaintShopTenantTest extends TestCase
         $this->assertTrue($line['hide_hours']);
         $this->assertNull($line['quantity']);
         $this->assertNull($line['unit_price']);
-        $this->assertSame('14460.00', $line['line_total']);
+        $this->assertSame('10500.00', $line['line_total']);
         $this->assertNull(collect($shared['items'])->firstWhere('description', 'Masking'));
         $descriptions = collect($shared['items'])->pluck('description')->implode(' ');
         $this->assertStringNotContainsString('primer', strtolower($descriptions));
@@ -215,6 +217,128 @@ class PaintShopTenantTest extends TestCase
         $this->deleteJson("/api/bills/{$billId}/items/{$itemId}")->assertOk();
         $this->assertEquals(3200, $primer->fresh()->stock_qty);
         $this->assertSame(0, Bill::query()->findOrFail($billId)->items()->count());
+    }
+
+    public function test_paint_shop_use_materials_stay_on_the_job_card_and_off_the_customer_bill(): void
+    {
+        $this->seed(\Database\Seeders\FeatureSeeder::class);
+        $superAdmin = User::factory()->create(['tenant_id' => null, 'role' => 'super_admin', 'status' => 'active']);
+        Sanctum::actingAs($superAdmin);
+
+        $tenantId = $this->postJson('/api/super-admin/tenants', $this->onboardPayload(
+            businessName: 'Shop Use Colour',
+            businessType: BusinessTypes::PAINT,
+            ownerEmail: 'shop-use-paint@shop.test',
+        ))->assertCreated()->json('id');
+
+        $owner = User::query()->where('tenant_id', $tenantId)->where('role', 'business_owner')->firstOrFail();
+        Sanctum::actingAs($owner);
+
+        $billId = $this->postJson('/api/bills', [
+            'customer_name' => 'Nimal Perera',
+            'customer_phone' => '0771234567',
+            'number_plate' => 'CAA-4521',
+            'job_kind' => 'repair',
+        ])->assertCreated()->json('id');
+
+        $masking = LaborItem::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('name', 'Masking')
+            ->firstOrFail();
+        $primer = Part::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('name', '2K primer grey')
+            ->firstOrFail();
+
+        $this->postJson("/api/bills/{$billId}/items", [
+            'type' => 'labor',
+            'labor_item_id' => $masking->id,
+            'quantity' => 1,
+        ])->assertCreated();
+
+        $shopUse = $this->postJson("/api/bills/{$billId}/items", [
+            'type' => 'part',
+            'part_id' => $primer->id,
+            'quantity' => 180,
+            'shop_use' => true,
+        ])->assertCreated()->json();
+
+        $this->assertTrue((bool) $shopUse['item']['shop_use']);
+        $this->assertEquals(3020, $primer->fresh()->stock_qty);
+        $this->assertSame('3000.00', Bill::query()->findOrFail($billId)->subtotal);
+
+        $ownerBill = $this->getJson("/api/bills/{$billId}")->assertOk()->json();
+        $this->assertNotNull(collect($ownerBill['items'])->firstWhere('description', '2K primer grey'));
+
+        $token = Bill::withoutGlobalScopes()->findOrFail($billId)->share_token;
+        $shared = $this->getJson('/api/bills/shared/'.$token)->assertOk()->json();
+        $this->assertNull(collect($shared['items'])->firstWhere('description', '2K primer grey'));
+        $this->assertSame('3000.00', $shared['subtotal']);
+
+        $profit = $this->getJson("/api/bill-profits/{$billId}")->assertOk()->json();
+        $this->assertEquals(3000, $profit['revenue']);
+        $this->assertEquals(2160, $profit['cogs']);
+        $this->assertEquals(2160, $profit['work_cogs']);
+
+        $door = Part::query()->create([
+            'name' => 'Inner door panel',
+            'brand' => 'Toyota',
+            'type' => 'Body',
+            'price' => 8500,
+            'cost_price' => 6200,
+            'stock_qty' => 2,
+            'stock_unit' => 'qty',
+        ]);
+        $billed = $this->postJson("/api/bills/{$billId}/items", [
+            'type' => 'part',
+            'part_id' => $door->id,
+            'quantity' => 1,
+            'shop_use' => false,
+        ])->assertCreated()->json();
+        $this->assertFalse((bool) $billed['item']['shop_use']);
+        $this->assertSame('11500.00', Bill::query()->findOrFail($billId)->fresh()->subtotal);
+
+        $shared = $this->getJson('/api/bills/shared/'.$token)->assertOk()->json();
+        $this->assertNotNull(collect($shared['items'])->firstWhere('description', 'Inner door panel'));
+        $this->assertSame('11500.00', $shared['subtotal']);
+    }
+
+    public function test_garage_cannot_mark_inventory_as_shop_use(): void
+    {
+        $this->seed(\Database\Seeders\FeatureSeeder::class);
+        $superAdmin = User::factory()->create(['tenant_id' => null, 'role' => 'super_admin', 'status' => 'active']);
+        Sanctum::actingAs($superAdmin);
+
+        $tenantId = $this->postJson('/api/super-admin/tenants', $this->onboardPayload(
+            businessName: 'Colombo Auto Care',
+            businessType: BusinessTypes::GARAGE,
+            ownerEmail: 'garage-shop-use@shop.test',
+        ))->assertCreated()->json('id');
+
+        $owner = User::query()->where('tenant_id', $tenantId)->where('role', 'business_owner')->firstOrFail();
+        Sanctum::actingAs($owner);
+
+        $billId = $this->postJson('/api/bills', [
+            'customer_name' => 'Nimal Perera',
+            'number_plate' => 'CAB-1234',
+            'job_kind' => 'repair',
+        ])->assertCreated()->json('id');
+
+        $part = Part::query()->create([
+            'name' => 'Brake Pads',
+            'brand' => 'Nissin',
+            'type' => 'brake',
+            'price' => 7800,
+            'cost_price' => 6200,
+            'stock_qty' => 4,
+        ]);
+
+        $this->postJson("/api/bills/{$billId}/items", [
+            'type' => 'part',
+            'part_id' => $part->id,
+            'quantity' => 1,
+            'shop_use' => true,
+        ])->assertStatus(422);
     }
 
     public function test_garage_cannot_post_panel_groups(): void

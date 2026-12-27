@@ -75,7 +75,7 @@ class PaintShopDemoSeeder extends Seeder
         }
 
         $tenant = Tenant::query()->create([
-            'business_name' => 'Mr Paint',
+            'business_name' => 'One Stop Auto Mobile',
             'business_type' => BusinessTypes::PAINT,
             'owner_name' => 'Paint Owner',
             'owner_phone' => '0773004005',
@@ -91,7 +91,7 @@ class PaintShopDemoSeeder extends Seeder
             'plan_amount' => 15000,
         ]);
 
-        $keys = BusinessTypes::defaults(BusinessTypes::PAINT);
+        $keys = BusinessTypes::featuresForType(BusinessTypes::PAINT);
         $tenant->features()->sync(
             Feature::query()->whereIn('key', $keys)->pluck('id')
                 ->mapWithKeys(fn (int $id) => [$id => ['is_enabled' => true]])
