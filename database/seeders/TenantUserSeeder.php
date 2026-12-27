@@ -78,7 +78,7 @@ class TenantUserSeeder extends Seeder
             ['business_name' => 'Bobby Lanka Auto Mart and Services', 'business_type' => BusinessTypes::GARAGE, 'owner_name' => 'WASL WIJERATHNE', 'owner_phone' => '0773723833', 'owner_email' => 'bobbylankaautomart@gmail.com', 'plan' => 'garage-pro', 'payment_plan' => 'monthly', 'plan_amount' => 4000, 'address' => '673/3, Aththanagalle Road, Nittambuwa.'],
             ['business_name' => 'RUSIRU MOTORS & TVS', 'business_type' => BusinessTypes::GARAGE, 'owner_name' => 'Rusiru Udayanga', 'owner_phone' => '+94771958007', 'owner_email' => 'rusiruudayanga1984@gmail.com', 'plan' => 'garage-pro', 'payment_plan' => 'monthly', 'plan_amount' => 3500, 'address' => 'No 121/1, Veyangoda Road, Minuwangoda.'],
             ['business_name' => 'Casual Club', 'business_type' => BusinessTypes::CLOTHING, 'owner_name' => 'Boutique Owner', 'owner_phone' => '0777654321', 'owner_email' => 'owner@clothing.lk', 'plan' => 'retail-pro', 'payment_plan' => 'yearly', 'plan_amount' => 120000, 'address' => '12 Galle Road, Colombo 03'],
-            ['business_name' => 'Mr Paint', 'business_type' => BusinessTypes::PAINT, 'owner_name' => 'Paint Owner', 'owner_phone' => '0773004005', 'owner_email' => 'owner@paint.lk', 'plan' => 'paint-pro', 'payment_plan' => 'monthly', 'plan_amount' => 15000, 'address' => 'No. 48, Baseline Road, Colombo 09'],
+            ['business_name' => 'One Stop Auto Mobile', 'business_type' => BusinessTypes::PAINT, 'owner_name' => 'Paint Owner', 'owner_phone' => '0773004005', 'owner_email' => 'owner@paint.lk', 'plan' => 'paint-pro', 'payment_plan' => 'monthly', 'plan_amount' => 15000, 'address' => 'No. 48, Baseline Road, Colombo 09'],
             ['business_name' => 'Cool Air Services', 'business_type' => BusinessTypes::AC_SERVICE, 'owner_name' => 'Nuwan Perera', 'owner_phone' => '0774102200', 'owner_email' => 'owner@ac.lk', 'plan' => 'ac-pro', 'payment_plan' => 'monthly', 'plan_amount' => 15000, 'address' => 'No. 12, High Level Road, Nugegoda'],
             ['business_name' => 'ClearView CCTV', 'business_type' => BusinessTypes::CCTV, 'owner_name' => 'CCTV Owner', 'owner_phone' => '0774103300', 'owner_email' => 'owner@cctv.lk', 'plan' => 'cctv-pro', 'payment_plan' => 'monthly', 'plan_amount' => 15000, 'address' => 'No. 48, Galle Road, Colombo 03'],
             ['business_name' => 'Global client', 'business_type' => BusinessTypes::CCTV, 'owner_name' => 'bandara', 'owner_phone' => '0752166622', 'owner_email' => 'umayantha93@gmail.com', 'plan' => 'cctv-pro', 'payment_plan' => 'monthly', 'plan_amount' => 2000, 'address' => 'gadaladeniya road'],
@@ -91,7 +91,9 @@ class TenantUserSeeder extends Seeder
      */
     private function featureMatrix(string $businessType): array
     {
-        $keys = BusinessTypes::defaults($businessType);
+        $keys = $businessType === BusinessTypes::PAINT
+            ? BusinessTypes::featuresForType($businessType)
+            : BusinessTypes::defaults($businessType);
         if ($businessType === BusinessTypes::STORE) {
             $keys[] = 'warranties';
         }
