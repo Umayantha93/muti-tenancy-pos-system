@@ -11,14 +11,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
-    'name', 'nic', 'phone', 'position', 'photo', 'base_salary', 'pay_type', 'daily_rate', 'commission_percent', 'overtime_hourly_rate', 'fingerprint_id',
+    'name', 'nic', 'phone', 'address', 'license_copy', 'position', 'photo', 'base_salary', 'pay_type', 'daily_rate', 'commission_percent', 'overtime_hourly_rate', 'fingerprint_id',
     'active', 'epf_enabled', 'paid_leave_days_per_year', 'allowances', 'default_shift_id', 'home_branch_id',
 ])]
 class Employee extends Model
 {
     use BelongsToTenant;
 
-    protected $appends = ['photo_url'];
+    protected $appends = ['photo_url', 'license_url'];
 
     protected static function booted(): void
     {
@@ -44,6 +44,11 @@ class Employee extends Model
     protected function photoUrl(): Attribute
     {
         return Attribute::get(fn () => $this->photo ? 'storage/'.$this->photo : null);
+    }
+
+    protected function licenseUrl(): Attribute
+    {
+        return Attribute::get(fn () => $this->license_copy ? 'storage/'.$this->license_copy : null);
     }
 
     public function user(): HasMany

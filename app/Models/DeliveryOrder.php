@@ -25,10 +25,12 @@ class DeliveryOrder extends Model
     use BelongsToTenant, StampsBranch;
 
     public const STATUSES = [
-        'draft', 'accepted', 'ongoing', 'completed', 'settled', 'cancelled',
+        'pending', 'accepted', 'ongoing', 'completed', 'settled', 'cancelled',
     ];
 
-    public const HOLDING = ['accepted', 'ongoing'];
+    public const HOLDING = ['pending', 'accepted', 'ongoing'];
+
+    public const START_TIMEZONE = 'Asia/Colombo';
 
     protected function casts(): array
     {
@@ -141,7 +143,7 @@ class DeliveryOrder extends Model
 
     public function syncBill(): void
     {
-        if (in_array($this->status, ['draft', 'cancelled'], true)) {
+        if (in_array($this->status, ['pending', 'draft', 'cancelled'], true)) {
             return;
         }
 
@@ -204,7 +206,7 @@ class DeliveryOrder extends Model
     {
         $this->loadMissing([
             'customer:id,name,phone,address',
-            'bill:id,bill_number,status,amount_paid,balance_due',
+            'bill:id,bill_number,status,amount_paid,balance_due,owe_in_due_date',
             'stops',
             'cargo',
             'assignments.lorry:id,plate,body,trunk_ft,capacity_ton,km_per_litre,rate_per_km,status',
@@ -247,7 +249,7 @@ class DeliveryOrder extends Model
             'margin' => round($customerTotal - $trip, 2),
             'amount_paid' => $paid,
             'balance_due' => max(0, round($customerTotal - $paid, 2)),
-            'ask_ongoing' => $this->status === 'accepted' && $this->scheduled_on?->isToday(),
+            'ask_ongoing' => false,
             'customer' => $this->customer,
             'bill' => $this->bill,
             'stops' => $this->stops->map(fn (DeliveryStop $stop) => [
@@ -289,6 +291,7 @@ class DeliveryOrder extends Model
                         'employee_id' => $member->employee_id,
                         'role' => $member->role,
                         'charge' => (float) $member->charge,
+                        'charge_per_km' => (float) $member->charge_per_km,
                         'employee' => $member->employee,
                     ])->values(),
                 ];
@@ -305,5 +308,73 @@ class DeliveryOrder extends Model
         }
 
         return BusinessTypes::billPrefix(BusinessTypes::DELIVERY).'-'.str_pad((string) ($n + 1), 4, '0', STR_PAD_LEFT);
+    }
+
+    public static function startDueTrips(): int
+    {
+        $now = now(self::START_TIMEZONE);
+        if ($now->lt($now->copy()->startOfDay()->setTime(8, 0))) {
+            return 0;
+        }
+
+        $started = 0;
+        $orders = static::query()
+            ->where('status', 'accepted')
+            ->whereDate('scheduled_on', '<=', $now->toDateString())
+            ->whereHas('assignments.crew', fn ($query) => $query->where('role', 'driver'))
+            ->get();
+
+        foreach ($orders as $order) {
+            $order->update(['status' => 'ongoing']);
+            $order->syncBill();
+            $started++;
+        }
+
+        return $started;
+    }
+
+    public function hasDriver(): bool
+    {
+        $this->loadMissing('assignments.crew');
+
+        return $this->assignments->isNotEmpty()
+            && $this->assignments->every(fn (DeliveryAssignment $assignment) => $assignment->crew->where('role', 'driver')->isNotEmpty());
+    }
+
+    public function settleIfPaid(): void
+    {
+        if ($this->status !== 'completed') {
+            return;
+        }
+
+        $bill = $this->bill()->first();
+        if (! $bill) {
+            return;
+        }
+        if ((float) $bill->balance_due > 0.009) {
+            return;
+        }
+        if ((float) $bill->subtotal > 0 && (float) $bill->amount_paid <= 0) {
+            return;
+        }
+
+        $this->update(['status' => 'settled']);
+    }
+
+    public function promoteIfDue(): void
+    {
+        if ($this->status !== 'accepted' || ! $this->hasDriver()) {
+            return;
+        }
+        $now = now(self::START_TIMEZONE);
+        if ($now->lt($now->copy()->startOfDay()->setTime(8, 0))) {
+            return;
+        }
+        $date = $this->scheduled_on?->toDateString();
+        if ($date && $date > $now->toDateString()) {
+            return;
+        }
+        $this->update(['status' => 'ongoing']);
+        $this->syncBill();
     }
 }

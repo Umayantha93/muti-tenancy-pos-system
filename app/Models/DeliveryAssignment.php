@@ -50,7 +50,7 @@ class DeliveryAssignment extends Model
 
     public function cost(): float
     {
-        $people = (float) $this->crew->sum(fn (DeliveryCrew $member) => (float) $member->charge);
+        $people = (float) $this->crew->sum(fn (DeliveryCrew $member) => $member->tripCharge((float) $this->actual_km));
         $batta = $this->company_pays_batta ? 0 : (float) $this->batta;
         $fuel = $this->company_pays_fuel ? 0 : (float) $this->fuel_amount;
 
