@@ -25,6 +25,7 @@ class DatabaseSeeder extends Seeder
             ClearViewCctvSeeder::class,
             GlobalClientSeeder::class,
             CeylonHaulSeeder::class,
+            IslandFreightSeeder::class,
         ]);
     }
 }

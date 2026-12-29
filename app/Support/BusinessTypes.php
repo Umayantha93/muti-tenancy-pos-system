@@ -93,7 +93,7 @@ class BusinessTypes
             ], $inventoryExtras, $shared),
             self::DELIVERY => array_merge([
                 'delivery_orders', 'delivery_lorries', 'delivery_rates',
-            ], $shared),
+            ], array_values(array_diff($shared, ['attendance', 'payroll']))),
             self::WHOLESALE => array_merge([
                 'parts_inventory', 'inventory_edit', 'suppliers', 'purchase_orders',
             ], $shared),

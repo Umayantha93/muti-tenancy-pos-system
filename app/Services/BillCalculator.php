@@ -60,7 +60,10 @@ class BillCalculator
             'closed_at' => $status === 'closed' ? ($bill->closed_at ?? now()) : $bill->closed_at,
         ]);
 
-        return $bill->refresh();
+        $bill->refresh();
+        \App\Models\DeliveryOrder::query()->where('bill_id', $bill->id)->first()?->settleIfPaid();
+
+        return $bill;
     }
 
     public static function snapshotRates(?Tenant $tenant): array

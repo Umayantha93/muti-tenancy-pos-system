@@ -80,6 +80,23 @@ class EmployeeController extends Controller
         return response()->json($employee->refresh());
     }
 
+    public function uploadLicense(Request $request, Employee $employee): JsonResponse
+    {
+        $request->validate([
+            'license' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
+        ]);
+
+        if ($employee->license_copy) {
+            Storage::disk('public')->delete($employee->license_copy);
+        }
+
+        $employee->update([
+            'license_copy' => $request->file('license')->store('employee-licenses', 'public'),
+        ]);
+
+        return response()->json($employee->refresh());
+    }
+
     private function validated(Request $request, ?Employee $employee = null): array
     {
         if ($request->exists('amount')) {
@@ -97,11 +114,13 @@ class EmployeeController extends Controller
             }
         }
 
+        $delivery = $request->user()->tenant?->business_type === \App\Support\BusinessTypes::DELIVERY;
         $data = $request->validate([
             'name' => [$employee ? 'sometimes' : 'required', 'string', 'max:255'],
-            'nic' => [$employee ? 'sometimes' : 'required', 'string', 'max:20', Rule::unique('employees')->where('tenant_id', $request->user()->tenant_id)->ignore($employee)],
-            'phone' => ['nullable', 'regex:/^[0-9+() -]{7,20}$/'],
-            'position' => ['nullable', 'string', 'max:100'],
+            'nic' => [$employee || $delivery ? 'nullable' : 'required', 'string', 'max:20', Rule::unique('employees')->where('tenant_id', $request->user()->tenant_id)->ignore($employee)->whereNotNull('nic')],
+            'phone' => [$delivery && ! $employee ? 'required' : 'nullable', 'regex:/^[0-9+() -]{7,20}$/'],
+            'address' => [$delivery && ! $employee ? 'required' : 'nullable', 'string', 'max:255'],
+            'position' => [$delivery && ! $employee ? 'required' : 'nullable', 'string', 'max:100'],
             'amount' => ['nullable', 'numeric', 'min:0'],
             'base_salary' => ['nullable', 'numeric', 'min:0'],
             'pay_type' => ['nullable', Rule::in(['monthly', 'daily'])],
@@ -124,6 +143,11 @@ class EmployeeController extends Controller
         unset($data['amount']);
         if (! isset($data['pay_type']) || $data['pay_type'] === null || $data['pay_type'] === '') {
             $data['pay_type'] = $employee?->pay_type ?? 'monthly';
+        }
+        if ($request->user()->tenant?->business_type === \App\Support\BusinessTypes::DELIVERY) {
+            $data['base_salary'] = 0;
+            $data['daily_rate'] = null;
+            $data['pay_type'] = 'monthly';
         }
         if (array_key_exists('base_salary', $data) && $data['base_salary'] === null) {
             $data['base_salary'] = 0;
