@@ -339,6 +339,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
             Route::get('/delivery/orders/{order}', [DeliveryOrderController::class, 'show']);
             Route::put('/delivery/orders/{order}', [DeliveryOrderController::class, 'update']);
             Route::post('/delivery/orders/{order}/status', [DeliveryOrderController::class, 'status']);
+            Route::post('/delivery/orders/{order}/complete', [DeliveryOrderController::class, 'complete']);
             Route::post('/delivery/orders/{order}/payments', [DeliveryOrderController::class, 'pay']);
             Route::get('/delivery/driver-pay', [DeliveryOrderController::class, 'driverPay']);
             Route::put('/delivery/driver-pay', [DeliveryOrderController::class, 'saveDriverRate']);
@@ -435,6 +436,7 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
             Route::put('/employees/{employee}', [EmployeeController::class, 'update']);
             Route::post('/employees/{employee}/activate', [EmployeeController::class, 'activate']);
             Route::post('/employees/{employee}/photo', [EmployeeController::class, 'uploadPhoto']);
+            Route::post('/employees/{employee}/license', [EmployeeController::class, 'uploadLicense']);
             Route::delete('/employees/{employee}', [EmployeeController::class, 'destroy']);
         });
         Route::middleware('feature:attendance')->group(function () {

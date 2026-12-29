@@ -11,3 +11,4 @@ Artisan::command('inspire', function () {
 Schedule::command('tenants:expire-demos')->daily();
 Schedule::command('job-videos:prune')->daily();
 Schedule::command('service-reminders:send')->dailyAt('08:00');
+Schedule::command('delivery:start-trips')->dailyAt('08:00')->timezone('Asia/Colombo');

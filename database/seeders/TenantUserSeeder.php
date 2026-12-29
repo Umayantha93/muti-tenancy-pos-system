@@ -83,6 +83,7 @@ class TenantUserSeeder extends Seeder
             ['business_name' => 'ClearView CCTV', 'business_type' => BusinessTypes::CCTV, 'owner_name' => 'CCTV Owner', 'owner_phone' => '0774103300', 'owner_email' => 'owner@cctv.lk', 'plan' => 'cctv-pro', 'payment_plan' => 'monthly', 'plan_amount' => 15000, 'address' => 'No. 48, Galle Road, Colombo 03'],
             ['business_name' => 'Global client', 'business_type' => BusinessTypes::CCTV, 'owner_name' => 'bandara', 'owner_phone' => '0752166622', 'owner_email' => 'umayantha93@gmail.com', 'plan' => 'cctv-pro', 'payment_plan' => 'monthly', 'plan_amount' => 2000, 'address' => 'gadaladeniya road'],
             ['business_name' => 'Ceylon Haul', 'business_type' => BusinessTypes::DELIVERY, 'owner_name' => 'Ceylon Haul Owner', 'owner_phone' => '0775550101', 'owner_email' => 'owner@ceylonhaul.lk', 'plan' => 'haul-pro', 'payment_plan' => 'monthly', 'plan_amount' => 18000, 'address' => null],
+            ['business_name' => 'Island Freight', 'business_type' => BusinessTypes::DELIVERY, 'owner_name' => 'Freight Owner', 'owner_phone' => '0774502100', 'owner_email' => 'owner@islandfreight.lk', 'plan' => 'haul-pro', 'payment_plan' => 'monthly', 'plan_amount' => 18000, 'address' => 'No. 18, Orugodawatta Road, Colombo 14'],
         ];
     }
 
@@ -91,7 +92,7 @@ class TenantUserSeeder extends Seeder
      */
     private function featureMatrix(string $businessType): array
     {
-        $keys = $businessType === BusinessTypes::PAINT
+        $keys = in_array($businessType, [BusinessTypes::PAINT, BusinessTypes::DELIVERY], true)
             ? BusinessTypes::featuresForType($businessType)
             : BusinessTypes::defaults($businessType);
         if ($businessType === BusinessTypes::STORE) {

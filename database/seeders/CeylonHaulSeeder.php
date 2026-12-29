@@ -38,7 +38,7 @@ class CeylonHaulSeeder extends Seeder
             ],
             'orders' => [
                 [
-                    'number' => 'DLV-1001', 'company' => '0772001004', 'status' => 'draft',
+                    'number' => 'DLV-1001', 'company' => '0772001004', 'status' => 'pending',
                     'date' => '2026-12-14', 'window' => 'By noon',
                     'pickup' => 'Jaffna Market', 'pickup_address' => 'Hospital Road, Jaffna',
                     'drop' => 'Pettah', 'drop_address' => 'Main Street, Colombo 11',
