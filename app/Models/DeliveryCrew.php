@@ -29,6 +29,9 @@ class DeliveryCrew extends Model
 
     public function tripCharge(float $km): float
     {
+        if ((float) $this->charge > 0) {
+            return round((float) $this->charge, 2);
+        }
         if ($this->role === 'driver' && (float) $this->charge_per_km > 0) {
             return round($km * (float) $this->charge_per_km, 2);
         }

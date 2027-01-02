@@ -62,6 +62,7 @@ class BillCalculator
 
         $bill->refresh();
         \App\Models\DeliveryOrder::query()->where('bill_id', $bill->id)->first()?->settleIfPaid();
+        \App\Models\DeliveryMonthBill::query()->where('bill_id', $bill->id)->first()?->settleOrders();
 
         return $bill;
     }

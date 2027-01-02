@@ -9,7 +9,7 @@ class StartDeliveryTripsCommand extends Command
 {
     protected $signature = 'delivery:start-trips';
 
-    protected $description = 'Move accepted delivery trips to ongoing from 8:00 on the delivery date.';
+    protected $description = 'Delivery trips start by hand. This command no longer moves accepted trips to ongoing.';
 
     public function handle(): int
     {
