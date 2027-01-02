@@ -19,7 +19,7 @@ class DeliveryTenantTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_super_admin_onboards_a_delivery_yard_with_rate_bands(): void
+    public function test_super_admin_onboards_a_delivery_yard_without_a_rate_card(): void
     {
         $this->seed(\Database\Seeders\FeatureSeeder::class);
         $admin = User::factory()->create(['tenant_id' => null, 'role' => 'super_admin', 'status' => 'active']);
@@ -48,17 +48,13 @@ class DeliveryTenantTest extends TestCase
         $this->assertTrue($enabled->contains('delivery_orders'));
         $this->assertTrue($enabled->contains('delivery_lorries'));
         $this->assertTrue($enabled->contains('employees_management'));
+        $this->assertFalse($enabled->contains('delivery_rates'));
         $this->assertFalse($enabled->contains('admit_vehicle'));
         $this->assertFalse($enabled->contains('attendance'));
         $this->assertFalse($enabled->contains('payroll'));
-
-        Sanctum::actingAs(User::where('email', $email)->first());
-        $this->getJson('/api/delivery/rates')->assertOk()
-            ->assertJsonPath('data.2.key', 'outstation')
-            ->assertJsonPath('data.2.rate_per_km', '420.00');
     }
 
-    public function test_kandy_order_prices_two_lorries_and_blocks_a_second_booking(): void
+    public function test_kandy_order_assigns_lorries_and_blocks_a_second_booking(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-12-29 07:30:00', 'Asia/Colombo'));
         [, $owner] = $this->tenantWithUser();
@@ -89,11 +85,6 @@ class DeliveryTenantTest extends TestCase
             'customer_phone' => '077'.fake()->unique()->numerify('#######'),
             'pickup_name' => 'Pettah wholesale',
             'drop_name' => 'Kandy market',
-            'distance_km' => 116,
-            'rate_per_km' => 420,
-            'band_key' => 'outstation',
-            'loading_charge' => 3000,
-            'unloading_charge' => 2500,
             'scheduled_on' => now('Asia/Colombo')->toDateString(),
             'status' => 'pending',
             'cargo' => [[
@@ -110,10 +101,9 @@ class DeliveryTenantTest extends TestCase
         ])
             ->assertOk()
             ->assertJsonPath('status', 'accepted')
-            ->assertJsonPath('freight', 48720)
-            ->assertJsonPath('customer_total', 54220);
+            ->assertJsonPath('customer_total', 0)
+            ->assertJsonPath('bill', null);
 
-        $this->assertNotNull($order->json('bill.id'));
         $this->assertCount(2, $order->json('assignments'));
         $this->assertCount(3, $order->json('assignments.0.crew'));
 
@@ -122,8 +112,6 @@ class DeliveryTenantTest extends TestCase
             'customer_phone' => '077'.fake()->unique()->numerify('#######'),
             'pickup_name' => 'Pettah',
             'drop_name' => 'Galle',
-            'distance_km' => 120,
-            'rate_per_km' => 420,
             'scheduled_on' => now('Asia/Colombo')->toDateString(),
             'status' => 'pending',
             'assignments' => [[
@@ -132,191 +120,178 @@ class DeliveryTenantTest extends TestCase
             ]],
         ])->assertStatus(422);
 
-        $draft = $this->postJson('/api/delivery/orders', [
-            'customer_name' => 'Ocean Catch',
-            'customer_phone' => '077'.fake()->unique()->numerify('#######'),
-            'pickup_name' => 'Orugodawatta',
-            'drop_name' => 'Negombo',
-            'distance_km' => 38,
-            'rate_per_km' => 380,
-            'band_key' => 'regional',
-            'loading_charge' => 1500,
-            'scheduled_on' => now('Asia/Colombo')->addDay()->toDateString(),
-            'status' => 'pending',
-        ])->assertCreated()
-            ->assertJsonPath('status', 'pending')
-            ->assertJsonPath('customer_total', 15940)
-            ->assertJsonPath('bill', null);
-
-        $this->postJson('/api/delivery/orders/'.$order->json('id').'/payments', [
-            'amount' => 20000,
-            'method' => 'cash',
-        ])->assertStatus(422);
-
-        $this->postJson('/api/delivery/orders/'.$draft->json('id').'/status', [
+        $this->postJson('/api/delivery/orders/'.$order->json('id').'/status', [
             'status' => 'ongoing',
         ])->assertStatus(422);
 
         Carbon::setTestNow(Carbon::parse('2026-12-29 08:05:00', 'Asia/Colombo'));
         $this->getJson('/api/delivery/orders/'.$order->json('id'))
             ->assertOk()
-            ->assertJsonPath('status', 'ongoing');
+            ->assertJsonPath('status', 'accepted');
     }
 
-    public function test_city_minimum_and_return_kilometres(): void
+    public function test_orders_list_puts_pending_then_ongoing_then_accepted_first(): void
     {
+        Carbon::setTestNow(Carbon::parse('2026-12-29 09:00:00', 'Asia/Colombo'));
         [, $owner] = $this->tenantWithUser();
         Sanctum::actingAs($owner);
 
-        $this->postJson('/api/delivery/orders', [
-            'customer_name' => 'Short hop',
-            'customer_phone' => '077'.fake()->unique()->numerify('#######'),
-            'pickup_name' => 'Yard',
-            'drop_name' => 'Pettah',
-            'distance_km' => 3,
-            'rate_per_km' => 550,
-            'band_key' => 'city',
-            'status' => 'pending',
-        ])->assertCreated()->assertJsonPath('freight', 4500);
+        $lorryA = $this->lorry();
+        $lorryB = $this->lorry();
+        $lorryC = $this->lorry();
+        $driver = $this->employee('List Driver', fake()->unique()->numerify('9########V'));
 
-        $this->postJson('/api/delivery/orders', [
-            'customer_name' => 'Return billed',
-            'customer_phone' => '077'.fake()->unique()->numerify('#######'),
-            'pickup_name' => 'Yard',
-            'drop_name' => 'Nugegoda',
-            'distance_km' => 10,
-            'rate_per_km' => 550,
-            'band_key' => 'city',
-            'bill_return' => true,
-            'status' => 'pending',
-        ])->assertCreated()->assertJsonPath('freight', 11000);
+        $pending = $this->order('Pending Co', '0772000001');
+        $accepted = $this->assignedOrder('Accepted Co', '0772000002', $lorryA, $driver);
+        $ongoing = $this->assignedOrder('Ongoing Co', '0772000003', $lorryB, $driver);
+        $this->startTrip($ongoing['id'], $ongoing['assignment_id'], 1000);
+        $done = $this->assignedOrder('Done Co', '0772000004', $lorryC, $driver);
+        $this->startTrip($done['id'], $done['assignment_id'], 2000);
+        Carbon::setTestNow(Carbon::parse('2026-12-29 12:00:00', 'Asia/Colombo'));
+        $this->stopTrip($done['id'], $done['assignment_id'], 2040);
+        $this->completeTrip($done['id'], $done['assignment_id'], $driver);
+
+        $numbers = collect($this->getJson('/api/delivery/orders')->assertOk()->json('data'))->pluck('status')->all();
+        $this->assertSame(['pending', 'ongoing', 'accepted', 'completed'], array_slice($numbers, 0, 4));
+        $this->assertSame($pending->json('number'), $this->getJson('/api/delivery/orders')->json('data.0.number'));
     }
 
-    public function test_kilometres_bill_company_paid_batta_and_driver_salary(): void
+    public function test_manual_start_stop_counts_hours_ot_and_night_shift(): void
     {
-        Carbon::setTestNow(Carbon::parse('2026-12-29 07:30:00', 'Asia/Colombo'));
+        Carbon::setTestNow(Carbon::parse('2026-12-29 16:50:00', 'Asia/Colombo'));
         [, $owner] = $this->tenantWithUser();
         Sanctum::actingAs($owner);
 
-        $lorry = $this->postJson('/api/delivery/lorries', [
-            'plate' => 'WP KM-'.fake()->unique()->numerify('####'),
-            'body' => 'box',
-            'trunk_ft' => '20.5',
-            'rate_per_km' => 80,
-        ])->assertCreated()->json('id');
+        $lorry = $this->lorry();
+        $driver = $this->employee('Night Driver', fake()->unique()->numerify('9########V'));
+        $helper = $this->employee('Night Helper', fake()->unique()->numerify('9########V'));
+        $trip = $this->assignedOrder('Night Co', '0772000010', $lorry, $driver, $helper);
 
-        $driver = $this->employee('Kamal Silva', fake()->unique()->numerify('9########V'));
-
-        $pending = $this->postJson('/api/delivery/orders', [
-            'customer_name' => 'Jaffna Traders',
-            'customer_phone' => '077'.fake()->unique()->numerify('#######'),
-            'pickup_name' => 'Jaffna Market',
-            'drop_name' => 'Pettah',
-            'scheduled_on' => now('Asia/Colombo')->toDateString(),
-            'status' => 'pending',
-        ])->assertCreated()->assertJsonPath('status', 'pending');
-
-        $phone = $pending->json('customer.phone');
-        $order = $this->putJson('/api/delivery/orders/'.$pending->json('id'), [
-            'customer_name' => 'Jaffna Traders',
-            'customer_phone' => $phone,
-            'pickup_name' => 'Jaffna Market',
-            'drop_name' => 'Pettah',
-            'scheduled_on' => now('Asia/Colombo')->toDateString(),
-            'status' => 'pending',
-            'assignments' => [[
-                'lorry_id' => $lorry,
-                'batta' => 1500,
-                'company_pays_batta' => true,
-                'fuel_amount' => 4000,
-                'fuel_is_lump' => true,
-                'company_pays_fuel' => false,
-                'crew' => [['employee_id' => $driver, 'role' => 'driver']],
-            ]],
-        ])->assertOk()
-            ->assertJsonPath('status', 'accepted')
-            ->assertJsonPath('billed_extras', 1500)
-            ->assertJsonPath('trip_cost', 4000);
-
-        $this->postJson('/api/delivery/orders/'.$order->json('id').'/status', [
-            'status' => 'pending',
+        $this->postJson('/api/delivery/orders/'.$trip['id'].'/complete', [
+            'assignments' => [],
         ])->assertStatus(422);
 
-        $this->postJson('/api/delivery/orders/'.$order->json('id').'/status', [
-            'status' => 'ongoing',
+        $started = $this->startTrip($trip['id'], $trip['assignment_id'], 143022);
+        $this->assertSame('ongoing', $started['status']);
+        $this->assertNotNull($started['assignments'][0]['started_at']);
+        $this->assertEquals(143022, $started['assignments'][0]['start_meter']);
+
+        Carbon::setTestNow(Carbon::parse('2026-12-30 02:30:00', 'Asia/Colombo'));
+        $stopped = $this->stopTrip($trip['id'], $trip['assignment_id'], 143083);
+        $this->assertTrue($stopped['trip_stopped']);
+        $this->assertEquals(9.67, $stopped['assignments'][0]['hours_worked']);
+        $this->assertEquals(0.67, $stopped['assignments'][0]['ot_hours']);
+        $this->assertTrue($stopped['assignments'][0]['night_shift']);
+        $this->assertEquals(61, $stopped['assignments'][0]['actual_km']);
+
+        $done = $this->postJson('/api/delivery/orders/'.$trip['id'].'/complete', [
+            'receiver_name' => 'Store keeper',
+            'assignments' => [[
+                'id' => $trip['assignment_id'],
+                'advance' => 200,
+                'ot_hourly_rate' => 150,
+                'night_shift_pay' => 800,
+                'custom_expenses' => [['description' => 'Loading help', 'amount' => 300]],
+                'bill_night_shift' => 2500,
+                'bill_driver_pay' => 6000,
+                'bill_labor' => 1500,
+                'bill_ot' => 400,
+                'bill_other_items' => [
+                    ['description' => 'Parking', 'amount' => 150],
+                    ['description' => 'Toll', 'amount' => 50],
+                ],
+                'crew' => [
+                    ['employee_id' => $driver, 'role' => 'driver', 'charge_per_km' => 30],
+                    ['employee_id' => $helper, 'role' => 'helper', 'charge' => 700],
+                ],
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('status', 'completed')
+            ->assertJsonPath('customer_total', 10600)
+            ->assertJsonPath('assignments.0.crew.0.charge', 1830)
+            ->assertJsonPath('assignments.0.crew.0.charge_per_km', 30)
+            ->assertJsonPath('assignments.0.bill_other', 200)
+            ->assertJsonPath('assignments.0.bill_other_items.0.description', 'Parking')
+            ->assertJsonPath('assignments.0.night_shift_pay', 800);
+
+        $this->assertEqualsWithDelta(1830 + 700 + 800 + 100.5 + 300, (float) $done->json('trip_cost'), 0.02);
+
+        $this->postJson('/api/delivery/orders/'.$trip['id'].'/payments', [
+            'amount' => 1000,
+            'method' => 'cash',
+        ])->assertStatus(422);
+
+        $customerId = $done->json('customer.id');
+        $index = $this->getJson('/api/delivery/billing?year=2026&month=12')->assertOk();
+        $companyRow = collect($index->json('data'))->firstWhere('id', $customerId);
+        $this->assertNotNull($companyRow);
+        $this->assertSame($done->json('customer.name'), $companyRow['name']);
+        $this->assertArrayNotHasKey('plate', $companyRow);
+        $this->assertGreaterThanOrEqual(1, $companyRow['vehicles']);
+
+        $sheet = $this->getJson('/api/delivery/billing/'.$customerId.'?year=2026&month=12')->assertOk();
+        $this->assertNotEmpty($sheet->json('vehicles.0.plate'));
+        $this->assertEquals(2500, $sheet->json('vehicles.0.rows.0.night_shift'));
+        $this->assertEquals(6000, $sheet->json('vehicles.0.rows.0.driver_pay'));
+        $this->assertEquals(10600, $sheet->json('totals.amount'));
+
+        $lorryId = (int) $sheet->json('vehicles.0.lorry_id');
+        $opened = $this->postJson('/api/delivery/billing/'.$customerId.'/lorries/'.$lorryId, [
+            'year' => 2026,
+            'month' => 12,
         ])->assertOk();
-
-        $this->postJson('/api/delivery/orders/'.$order->json('id').'/status', [
-            'status' => 'completed',
-        ])->assertOk()->assertJsonPath('status', 'completed');
-
-        $this->putJson('/api/delivery/orders/'.$order->json('id'), [
-            'customer_name' => 'Jaffna Traders',
-            'customer_phone' => $phone,
-            'pickup_name' => 'Jaffna Market',
-            'drop_name' => 'Pettah',
-            'scheduled_on' => now('Asia/Colombo')->toDateString(),
-            'status' => 'completed',
-            'assignments' => [[
-                'lorry_id' => $lorry,
-                'actual_km' => 100,
-                'batta' => 1500,
-                'company_pays_batta' => true,
-                'advance' => 500,
-                'fuel_amount' => 4000,
-                'fuel_is_lump' => true,
-                'company_pays_fuel' => false,
-                'hours_worked' => 11,
-                'ot_hourly_rate' => 200,
-                'crew' => [['employee_id' => $driver, 'role' => 'driver', 'charge_per_km' => 50]],
-            ]],
-        ])->assertOk()
-            ->assertJsonPath('status', 'completed')
-            ->assertJsonPath('freight', 8000)
-            ->assertJsonPath('customer_total', 9500)
-            ->assertJsonPath('assignments.0.crew.0.charge', 5000)
-            ->assertJsonPath('assignments.0.ot_hours', 2)
-            ->assertJsonPath('assignments.0.ot_pay', 400);
-
-        $this->postJson('/api/delivery/orders/'.$order->json('id').'/payments', [
-            'amount' => 1,
-            'method' => 'cash',
-        ])->assertOk()
-            ->assertJsonPath('status', 'completed')
-            ->assertJsonPath('amount_paid', 1);
-
-        $this->getJson('/api/delivery/driver-pay?year=2026&month=12')
+        $billId = $opened->json('bill.id');
+        $this->getJson('/api/bills/'.$billId)
             ->assertOk()
-            ->assertJsonPath('data.0.employee_id', $driver)
-            ->assertJsonPath('data.0.orders', 1)
-            ->assertJsonPath('data.0.order_numbers.0', $order->json('number'))
-            ->assertJsonPath('data.0.km', 100)
-            ->assertJsonPath('data.0.batta', 0)
-            ->assertJsonPath('data.0.advance', 500)
-            ->assertJsonPath('data.0.advance_orders.0.number', $order->json('number'))
-            ->assertJsonPath('data.0.ot_hours', 2)
-            ->assertJsonPath('data.0.ot_pay', 400)
-            ->assertJsonPath('data.0.gross', 5000)
-            ->assertJsonPath('data.0.net', 4900);
+            ->assertJsonPath('balance_due', '10600.00')
+            ->assertJsonPath('delivery_month.customer_id', $customerId)
+            ->assertJsonPath('delivery_month.lorry_id', $lorryId)
+            ->assertJsonPath('delivery_month.year', 2026)
+            ->assertJsonPath('delivery_month.month', 12);
 
-        $held = $this->postJson('/api/delivery/orders', [
-            'customer_name' => 'Galle Mills',
-            'customer_phone' => '077'.fake()->unique()->numerify('#######'),
-            'pickup_name' => 'Galle',
-            'drop_name' => 'Colombo',
-            'scheduled_on' => now('Asia/Colombo')->addDay()->toDateString(),
-            'status' => 'pending',
-            'assignments' => [[
-                'lorry_id' => $lorry,
-                'actual_km' => 0,
-                'crew' => [['employee_id' => $driver, 'role' => 'driver']],
-            ]],
-        ])->assertCreated()->assertJsonPath('status', 'accepted');
+        $openedSheet = $this->getJson('/api/delivery/billing/'.$customerId.'/lorries/'.$lorryId.'?year=2026&month=12')->assertOk();
+        $this->assertNotEmpty($openedSheet->json('bill.share_token'));
+        $this->assertCount(1, $openedSheet->json('vehicles'));
+        $this->assertNotEmpty($openedSheet->json('header.customer_name'));
+        $this->assertNotEmpty($openedSheet->json('header.vehicle_no'));
+        $this->assertSame($openedSheet->json('bill.bill_number'), $openedSheet->json('header.invoice_no'));
+        $this->assertSame(2026, $openedSheet->json('header.year'));
+        $this->assertSame(12, $openedSheet->json('header.month'));
+        $this->assertNull($openedSheet->json('header.supervisor'));
+        $this->assertIsArray($openedSheet->json('header.phones'));
+        $this->assertIsArray($openedSheet->json('header.drivers'));
 
-        $this->postJson('/api/delivery/orders/'.$held->json('id').'/payments', [
-            'amount' => 100,
+        $this->postJson('/api/bills/'.$billId.'/items', [
+            'type' => 'discount',
+            'description' => 'Month discount',
+            'quantity' => 1,
+            'unit_price' => 600,
+        ])->assertCreated();
+        $this->postJson('/api/delivery/billing/'.$customerId.'/lorries/'.$lorryId, [
+            'year' => 2026,
+            'month' => 12,
+        ])->assertOk();
+        $this->getJson('/api/bills/'.$billId)
+            ->assertOk()
+            ->assertJsonPath('balance_due', '10000.00');
+        $discountId = collect($this->getJson('/api/bills/'.$billId)->json('items'))->firstWhere('type', 'discount')['id'];
+        $this->deleteJson('/api/bills/'.$billId.'/items/'.$discountId)->assertOk();
+
+        $this->postJson('/api/bills/'.$billId.'/payments', [
+            'amount' => 10600,
             'method' => 'cash',
-        ])->assertStatus(422);
+        ])->assertCreated();
+
+        $this->getJson('/api/delivery/orders/'.$trip['id'])
+            ->assertOk()
+            ->assertJsonPath('status', 'settled');
+
+        $salaries = collect($this->getJson('/api/delivery/driver-pay?year=2026&month=12')->assertOk()->json('data'));
+        $driverPay = $salaries->firstWhere('employee_id', $driver);
+        $this->assertSame(2930.0, (float) $driverPay['gross']);
+        $this->assertSame(800.0, (float) $driverPay['night_shift_pay']);
+        $this->assertSame(300.0, (float) $driverPay['custom_pay']);
+        $this->assertEqualsWithDelta(0.67, (float) $driverPay['ot_hours'], 0.01);
     }
 
     public function test_crew_can_be_added_without_a_salary_or_nic(): void
@@ -342,94 +317,85 @@ class DeliveryTenantTest extends TestCase
         ])->assertStatus(422);
     }
 
-    public function test_complete_records_trip_pay_and_owe_in_then_settles_when_the_bill_is_paid(): void
+    /**
+     * @return array{id: int, assignment_id: int}
+     */
+    private function assignedOrder(string $company, string $phone, int $lorry, int $driver, ?int $helper = null): array
     {
-        Carbon::setTestNow(Carbon::parse('2026-12-29 08:05:00', 'Asia/Colombo'));
-        [, $owner] = $this->tenantWithUser();
-        Sanctum::actingAs($owner);
-
-        $lorry = $this->postJson('/api/delivery/lorries', [
-            'plate' => 'WP CL-'.fake()->unique()->numerify('####'),
-            'body' => 'box',
-            'trunk_ft' => '14.5',
-            'rate_per_km' => 100,
-        ])->assertCreated()->json('id');
-        $driver = $this->employee('Nimal Perera', fake()->unique()->numerify('9########V'));
-        $helper = $this->employee('Lahiru Madushan', fake()->unique()->numerify('9########V'));
-
-        $pending = $this->postJson('/api/delivery/orders', [
-            'customer_name' => 'Pettah Wholesale',
-            'customer_phone' => '077'.fake()->unique()->numerify('#######'),
-            'pickup_name' => 'Yard',
-            'drop_name' => 'Pettah',
-            'scheduled_on' => now('Asia/Colombo')->toDateString(),
-            'status' => 'pending',
-        ])->assertCreated();
-
-        $orderId = $pending->json('id');
-        $this->putJson('/api/delivery/orders/'.$orderId, [
-            'customer_name' => 'Pettah Wholesale',
-            'customer_phone' => $pending->json('customer.phone'),
+        $pending = $this->order($company, $phone);
+        $crew = [['employee_id' => $driver, 'role' => 'driver']];
+        if ($helper) {
+            $crew[] = ['employee_id' => $helper, 'role' => 'helper'];
+        }
+        $order = $this->putJson('/api/delivery/orders/'.$pending->json('id'), [
+            'customer_name' => $company,
+            'customer_phone' => $phone,
             'pickup_name' => 'Yard',
             'drop_name' => 'Pettah',
             'scheduled_on' => now('Asia/Colombo')->toDateString(),
             'status' => 'pending',
             'assignments' => [[
                 'lorry_id' => $lorry,
-                'crew' => [
-                    ['employee_id' => $driver, 'role' => 'driver'],
-                    ['employee_id' => $helper, 'role' => 'helper'],
-                ],
+                'crew' => $crew,
             ]],
-        ])->assertOk()->assertJsonPath('status', 'ongoing');
+        ])->assertOk()->assertJsonPath('status', 'accepted');
 
-        $shown = $this->getJson('/api/delivery/orders/'.$orderId)->assertOk();
-        $assignmentId = $shown->json('assignments.0.id');
+        return [
+            'id' => (int) $order->json('id'),
+            'assignment_id' => (int) $order->json('assignments.0.id'),
+        ];
+    }
 
+    private function order(string $company, string $phone)
+    {
+        return $this->postJson('/api/delivery/orders', [
+            'customer_name' => $company,
+            'customer_phone' => $phone,
+            'pickup_name' => 'Yard',
+            'drop_name' => 'Pettah',
+            'scheduled_on' => now('Asia/Colombo')->toDateString(),
+            'status' => 'pending',
+        ])->assertCreated();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function startTrip(int $orderId, int $assignmentId, float $meter): array
+    {
+        return $this->postJson('/api/delivery/orders/'.$orderId.'/start', [
+            'assignments' => [['id' => $assignmentId, 'start_meter' => $meter]],
+        ])->assertOk()->json();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function stopTrip(int $orderId, int $assignmentId, float $meter): array
+    {
+        return $this->postJson('/api/delivery/orders/'.$orderId.'/stop', [
+            'assignments' => [['id' => $assignmentId, 'end_meter' => $meter]],
+        ])->assertOk()->json();
+    }
+
+    private function completeTrip(int $orderId, int $assignmentId, int $driver): void
+    {
         $this->postJson('/api/delivery/orders/'.$orderId.'/complete', [
-            'receiver_name' => 'Shop keeper',
-            'settlement' => 'owe_in',
-            'owe_in_due_date' => now('Asia/Colombo')->addDays(7)->toDateString(),
             'assignments' => [[
                 'id' => $assignmentId,
-                'actual_km' => 40,
-                'advance' => 200,
-                'hours_worked' => 10,
-                'ot_hourly_rate' => 150,
-                'crew' => [
-                    ['employee_id' => $driver, 'role' => 'driver', 'charge_per_km' => 25],
-                    ['employee_id' => $helper, 'role' => 'helper', 'charge' => 800],
-                ],
+                'bill_driver_pay' => 1000,
+                'crew' => [['employee_id' => $driver, 'role' => 'driver', 'charge_per_km' => 10]],
             ]],
-        ])->assertOk()
-            ->assertJsonPath('status', 'completed')
-            ->assertJsonPath('freight', 4000)
-            ->assertJsonPath('assignments.0.crew.0.charge', 1000)
-            ->assertJsonPath('assignments.0.crew.1.charge', 800)
-            ->assertJsonPath('bill.status', 'owe_in')
-            ->assertJsonPath('balance_due', 4000);
+        ])->assertOk();
+    }
 
-        $billId = $shown->json('bill.id') ?? $this->getJson('/api/delivery/orders/'.$orderId)->json('bill.id');
-        $this->getJson('/api/bills/'.$billId)->assertOk()->assertJsonPath('status', 'owe_in');
-
-        $this->postJson('/api/bills/'.$billId.'/payments', [
-            'amount' => 4000,
-            'method' => 'cash',
-        ])->assertCreated();
-
-        $this->getJson('/api/delivery/orders/'.$orderId)
-            ->assertOk()
-            ->assertJsonPath('status', 'settled')
-            ->assertJsonPath('balance_due', 0);
-
-        $salaries = collect($this->getJson('/api/delivery/driver-pay?year=2026&month=12')->assertOk()->json('data'));
-        $driverPay = $salaries->firstWhere('employee_id', $driver);
-        $helperPay = $salaries->firstWhere('employee_id', $helper);
-        $this->assertSame(1000.0, (float) $driverPay['gross']);
-        $this->assertSame(200.0, (float) $driverPay['advance']);
-        $this->assertSame($pending->json('number'), $driverPay['advance_orders'][0]['number']);
-        $this->assertSame(800.0, (float) $helperPay['gross']);
-        $this->assertSame('helper', $helperPay['role']);
+    private function lorry(): int
+    {
+        return $this->postJson('/api/delivery/lorries', [
+            'plate' => 'WP TEST-'.fake()->unique()->numerify('####'),
+            'body' => 'box',
+            'trunk_ft' => '14.5',
+        ])->assertCreated()->json('id');
     }
 
     /**
@@ -442,11 +408,6 @@ class DeliveryTenantTest extends TestCase
             'customer_phone' => '0771112233',
             'pickup_name' => 'Pettah wholesale',
             'drop_name' => 'Kandy market',
-            'distance_km' => 116,
-            'rate_per_km' => 420,
-            'band_key' => 'outstation',
-            'loading_charge' => 3000,
-            'unloading_charge' => 2500,
             'scheduled_on' => now('Asia/Colombo')->toDateString(),
             'status' => 'pending',
             'cargo' => [[
@@ -458,9 +419,6 @@ class DeliveryTenantTest extends TestCase
                 [
                     'lorry_id' => $box,
                     'cargo_note' => '120 bags · 2.4 ton',
-                    'fuel_litres' => 32,
-                    'fuel_price' => 387,
-                    'toll' => 800,
                     'crew' => [
                         ['employee_id' => $driver, 'role' => 'driver'],
                         ['employee_id' => $helperA, 'role' => 'helper'],
@@ -470,9 +428,6 @@ class DeliveryTenantTest extends TestCase
                 [
                     'lorry_id' => $open,
                     'cargo_note' => '60 bags · 1.2 ton',
-                    'fuel_litres' => 18,
-                    'fuel_price' => 387,
-                    'toll' => 400,
                     'crew' => [
                         ['employee_id' => $driverB, 'role' => 'driver'],
                         ['employee_id' => $helperC, 'role' => 'helper'],

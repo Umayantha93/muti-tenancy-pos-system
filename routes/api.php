@@ -21,6 +21,7 @@ use App\Http\Controllers\CottageRoomController;
 use App\Http\Controllers\CottageStayController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DeliveryBillingController;
 use App\Http\Controllers\DeliveryOrderController;
 use App\Http\Controllers\DeliveryYardController;
 use App\Http\Controllers\DiscountTypeController;
@@ -339,10 +340,17 @@ Route::middleware(['auth:sanctum', 'user.active', 'tenant.active', 'branch.conte
             Route::get('/delivery/orders/{order}', [DeliveryOrderController::class, 'show']);
             Route::put('/delivery/orders/{order}', [DeliveryOrderController::class, 'update']);
             Route::post('/delivery/orders/{order}/status', [DeliveryOrderController::class, 'status']);
+            Route::post('/delivery/orders/{order}/start', [DeliveryOrderController::class, 'start']);
+            Route::post('/delivery/orders/{order}/stop', [DeliveryOrderController::class, 'stop']);
             Route::post('/delivery/orders/{order}/complete', [DeliveryOrderController::class, 'complete']);
             Route::post('/delivery/orders/{order}/payments', [DeliveryOrderController::class, 'pay']);
             Route::get('/delivery/driver-pay', [DeliveryOrderController::class, 'driverPay']);
             Route::put('/delivery/driver-pay', [DeliveryOrderController::class, 'saveDriverRate']);
+            Route::get('/delivery/billing', [DeliveryBillingController::class, 'index']);
+            Route::get('/delivery/billing/{customer}', [DeliveryBillingController::class, 'show']);
+            Route::post('/delivery/billing/{customer}', [DeliveryBillingController::class, 'store']);
+            Route::get('/delivery/billing/{customer}/lorries/{lorry}', [DeliveryBillingController::class, 'showLorry']);
+            Route::post('/delivery/billing/{customer}/lorries/{lorry}', [DeliveryBillingController::class, 'storeLorry']);
         });
 
         Route::middleware('feature:delivery_lorries')->group(function () {

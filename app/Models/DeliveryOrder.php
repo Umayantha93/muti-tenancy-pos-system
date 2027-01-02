@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
 use App\Models\Concerns\StampsBranch;
-use App\Services\BillCalculator;
 use App\Support\BusinessTypes;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -86,52 +85,25 @@ class DeliveryOrder extends Model
 
     public function freightAmount(): float
     {
-        $this->loadMissing('assignments.lorry');
-        $driven = (float) $this->assignments->sum(
-            fn (DeliveryAssignment $assignment) => (float) $assignment->actual_km * (float) ($assignment->lorry->rate_per_km ?? 0),
-        );
-        if ($driven > 0) {
-            return round($driven, 2);
+        $this->loadMissing('assignments');
+        $billed = (float) $this->assignments->sum(fn (DeliveryAssignment $assignment) => $assignment->billTotal());
+        if ($billed > 0) {
+            return round($billed, 2);
         }
 
-        $km = (float) $this->distance_km;
-        if ($this->bill_return) {
-            $km *= 2;
-        }
-        $freight = round($km * (float) $this->rate_per_km, 2);
-        if ($freight <= 0) {
-            return 0.0;
-        }
-        $band = $this->band_key
-            ? DeliveryRateBand::query()->where('key', $this->band_key)->first()
-            : null;
-        $minimum = (float) ($band->minimum_charge ?? 0);
-
-        return $minimum > $freight ? $minimum : $freight;
+        return 0.0;
     }
 
     public function billedExtras(): float
     {
-        $this->loadMissing('assignments');
-
-        return round((float) $this->assignments->sum(function (DeliveryAssignment $assignment) {
-            $batta = $assignment->company_pays_batta ? (float) $assignment->batta : 0;
-            $fuel = $assignment->company_pays_fuel ? (float) $assignment->fuel_amount : 0;
-
-            return $batta + $fuel;
-        }), 2);
+        return 0.0;
     }
 
     public function customerTotal(?float $freight = null): float
     {
         $freight ??= $this->freightAmount();
 
-        return round($freight
-            + $this->billedExtras()
-            + (float) $this->loading_charge
-            + (float) $this->unloading_charge
-            + (float) $this->waiting_charge
-            + (float) $this->extra_lorry_charge, 2);
+        return round($freight, 2);
     }
 
     public function tripCost(): float
@@ -141,62 +113,44 @@ class DeliveryOrder extends Model
         return round((float) $this->assignments->sum(fn (DeliveryAssignment $assignment) => $assignment->cost()), 2);
     }
 
-    public function syncBill(): void
+    public function tripStarted(): bool
     {
-        if (in_array($this->status, ['pending', 'draft', 'cancelled'], true)) {
-            return;
-        }
+        $this->loadMissing('assignments');
 
-        $total = $this->customerTotal();
-        $description = trim($this->pickup_name.' → '.$this->drop_name).' · '.$this->number;
-
-        if ($this->bill_id) {
-            $bill = $this->bill()->first();
-            if (! $bill) {
-                return;
-            }
-            $item = $bill->items()->where('type', 'freight')->first() ?? $bill->items()->first();
-            if ($item) {
-                $item->update([
-                    'type' => 'freight',
-                    'description' => $description,
-                    'quantity' => 1,
-                    'unit_price' => $total,
-                    'line_total' => $total,
-                ]);
-            } else {
-                $this->makeFreightLine($bill, $description, $total);
-            }
-            app(BillCalculator::class)->recalculate($bill);
-
-            return;
-        }
-
-        $bill = Bill::create([
-            'bill_number' => $this->number,
-            'customer_id' => $this->customer_id,
-            'admission_date' => $this->serviceDate(),
-            'notes' => $this->notes,
-            'source_type' => self::class,
-            'source_id' => $this->id,
-            'created_by' => $this->created_by,
-            'branch_id' => $this->branch_id,
-        ]);
-        $this->makeFreightLine($bill, $description, $total);
-        app(BillCalculator::class)->recalculate($bill);
-        $this->update(['bill_id' => $bill->id]);
+        return $this->assignments->isNotEmpty()
+            && $this->assignments->every(fn (DeliveryAssignment $assignment) => $assignment->started());
     }
 
-    private function makeFreightLine(Bill $bill, string $description, float $total): void
+    public function tripStopped(): bool
     {
-        BillItem::create([
-            'bill_id' => $bill->id,
-            'type' => 'freight',
-            'description' => $description,
-            'quantity' => 1,
-            'unit_price' => $total,
-            'line_total' => $total,
-        ]);
+        $this->loadMissing('assignments');
+
+        return $this->assignments->isNotEmpty()
+            && $this->assignments->every(fn (DeliveryAssignment $assignment) => $assignment->stopped());
+    }
+
+    public function monthBill(): ?Bill
+    {
+        $this->loadMissing('assignments');
+        $when = $this->assignments->first()?->started_at ?? $this->scheduled_on;
+        if (! $when || ! $this->customer_id) {
+            return null;
+        }
+        $date = $when instanceof Carbon ? $when : Carbon::parse($when);
+        $lorryId = $this->assignments->first()?->delivery_lorry_id;
+        $month = DeliveryMonthBill::query()
+            ->where('customer_id', $this->customer_id)
+            ->where('year', (int) $date->year)
+            ->where('month', (int) $date->month)
+            ->when($lorryId, fn ($query) => $query->where('delivery_lorry_id', $lorryId))
+            ->first();
+
+        return $month?->bill;
+    }
+
+    public function syncBill(): void
+    {
+        return;
     }
 
     /**
@@ -216,7 +170,11 @@ class DeliveryOrder extends Model
         $freight = $this->freightAmount();
         $customerTotal = $this->customerTotal($freight);
         $trip = $this->tripCost();
-        $paid = round((float) ($this->bill?->amount_paid ?? 0), 2);
+        $monthBill = $this->monthBill();
+        $paid = round((float) ($monthBill?->amount_paid ?? 0), 2);
+        $balance = $monthBill
+            ? max(0, round((float) $monthBill->balance_due, 2))
+            : max(0, round($customerTotal - $paid, 2));
 
         return [
             'id' => $this->id,
@@ -248,10 +206,19 @@ class DeliveryOrder extends Model
             'trip_cost' => $trip,
             'margin' => round($customerTotal - $trip, 2),
             'amount_paid' => $paid,
-            'balance_due' => max(0, round($customerTotal - $paid, 2)),
+            'balance_due' => $balance,
             'ask_ongoing' => false,
+            'trip_started' => $this->tripStarted(),
+            'trip_stopped' => $this->tripStopped(),
             'customer' => $this->customer,
-            'bill' => $this->bill,
+            'bill' => $monthBill ? [
+                'id' => $monthBill->id,
+                'bill_number' => $monthBill->bill_number,
+                'status' => $monthBill->status,
+                'amount_paid' => $monthBill->amount_paid,
+                'balance_due' => $monthBill->balance_due,
+                'owe_in_due_date' => $monthBill->owe_in_due_date,
+            ] : $this->bill,
             'stops' => $this->stops->map(fn (DeliveryStop $stop) => [
                 'id' => $stop->id,
                 'name' => $stop->name,
@@ -284,6 +251,28 @@ class DeliveryOrder extends Model
                     'toll' => (float) $assignment->toll,
                     'other_cost' => (float) $assignment->other_cost,
                     'other_label' => $assignment->other_label,
+                    'started_at' => $assignment->started_at?->timezone(self::START_TIMEZONE)->toIso8601String(),
+                    'stopped_at' => $assignment->stopped_at?->timezone(self::START_TIMEZONE)->toIso8601String(),
+                    'start_meter' => $assignment->start_meter !== null ? (float) $assignment->start_meter : null,
+                    'end_meter' => $assignment->end_meter !== null ? (float) $assignment->end_meter : null,
+                    'night_shift' => $assignment->spansNight(),
+                    'night_shift_pay' => (float) $assignment->night_shift_pay,
+                    'custom_expenses' => collect($assignment->custom_expenses ?? [])->map(fn ($row) => [
+                        'description' => (string) ($row['description'] ?? ''),
+                        'amount' => round((float) ($row['amount'] ?? 0), 2),
+                    ])->values(),
+                    'bill_night_shift' => (float) $assignment->bill_night_shift,
+                    'bill_night_shift_note' => $assignment->bill_night_shift_note,
+                    'bill_driver_pay' => (float) $assignment->bill_driver_pay,
+                    'bill_driver_pay_note' => $assignment->bill_driver_pay_note,
+                    'bill_labor' => (float) $assignment->bill_labor,
+                    'bill_labor_note' => $assignment->bill_labor_note,
+                    'bill_ot' => (float) $assignment->bill_ot,
+                    'bill_ot_note' => $assignment->bill_ot_note,
+                    'bill_other' => $assignment->billOtherTotal(),
+                    'bill_other_note' => $assignment->bill_other_note,
+                    'bill_other_items' => $assignment->billOtherItems(),
+                    'bill_total' => $assignment->billTotal(),
                     'cost' => $assignment->cost(),
                     'lorry' => $assignment->lorry,
                     'crew' => $assignment->crew->map(fn (DeliveryCrew $member) => [
@@ -312,25 +301,7 @@ class DeliveryOrder extends Model
 
     public static function startDueTrips(): int
     {
-        $now = now(self::START_TIMEZONE);
-        if ($now->lt($now->copy()->startOfDay()->setTime(8, 0))) {
-            return 0;
-        }
-
-        $started = 0;
-        $orders = static::query()
-            ->where('status', 'accepted')
-            ->whereDate('scheduled_on', '<=', $now->toDateString())
-            ->whereHas('assignments.crew', fn ($query) => $query->where('role', 'driver'))
-            ->get();
-
-        foreach ($orders as $order) {
-            $order->update(['status' => 'ongoing']);
-            $order->syncBill();
-            $started++;
-        }
-
-        return $started;
+        return 0;
     }
 
     public function hasDriver(): bool
@@ -347,7 +318,7 @@ class DeliveryOrder extends Model
             return;
         }
 
-        $bill = $this->bill()->first();
+        $bill = $this->monthBill();
         if (! $bill) {
             return;
         }
@@ -363,18 +334,6 @@ class DeliveryOrder extends Model
 
     public function promoteIfDue(): void
     {
-        if ($this->status !== 'accepted' || ! $this->hasDriver()) {
-            return;
-        }
-        $now = now(self::START_TIMEZONE);
-        if ($now->lt($now->copy()->startOfDay()->setTime(8, 0))) {
-            return;
-        }
-        $date = $this->scheduled_on?->toDateString();
-        if ($date && $date > $now->toDateString()) {
-            return;
-        }
-        $this->update(['status' => 'ongoing']);
-        $this->syncBill();
+        return;
     }
 }
