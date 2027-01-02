@@ -7,7 +7,11 @@ use App\Models\BillItem;
 use App\Models\BillPhoto;
 use App\Models\BillVideo;
 use App\Models\Branch;
+use App\Models\Customer;
+use App\Models\DeliveryLorry;
+use App\Models\DeliveryMonthBill;
 use App\Support\BusinessTypes;
+use App\Support\DeliveryMonthSheet;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -31,7 +35,7 @@ class BillShareController extends Controller
                 $photos->where('kind', BillPhoto::KIND_JOB)->orWhereNull('kind');
             })->latest(),
             'videos' => fn ($query) => $query->withoutGlobalScopes()->latest(),
-            'tenant:id,business_name,business_type,logo,address,tin,contact_email,contact_phone,contact_phones,owner_email,owner_phone,owner_phones,advance_payment_percent,bank_name,bank_branch,bank_account_name,bank_account_number,show_bill_signatures,show_advance_payment,show_bank_details',
+            'tenant:id,business_name,business_type,logo,address,tin,contact_email,contact_phone,contact_phones,owner_name,owner_email,owner_phone,owner_phones,advance_payment_percent,bank_name,bank_branch,bank_account_name,bank_account_number,show_bill_signatures,show_advance_payment,show_bank_details',
             'branch:id,name,address,phone,code',
         ]);
 
@@ -63,8 +67,40 @@ class BillShareController extends Controller
             $bill->load(['items.employee' => fn ($query) => $query->withoutGlobalScopes()->select(['id', 'name'])]);
         }
 
+        $deliverySheet = null;
+        if ((string) $bill->tenant?->business_type === BusinessTypes::DELIVERY
+            && $bill->source_type === DeliveryMonthBill::class) {
+            $monthBill = DeliveryMonthBill::withoutGlobalScopes()->find($bill->source_id);
+            $customer = $monthBill
+                ? Customer::withoutGlobalScopes()->find($monthBill->customer_id)
+                : null;
+            if ($monthBill && $customer) {
+                $deliverySheet = DeliveryMonthSheet::forCustomer(
+                    $customer,
+                    (int) $monthBill->year,
+                    (int) $monthBill->month,
+                    true,
+                    $monthBill->delivery_lorry_id ? (int) $monthBill->delivery_lorry_id : null
+                );
+                $lorry = $monthBill->delivery_lorry_id
+                    ? DeliveryLorry::withoutGlobalScopes()->find($monthBill->delivery_lorry_id)
+                    : null;
+                $vehicle = collect($deliverySheet['vehicles'])->first();
+                $deliverySheet['header'] = DeliveryMonthSheet::header(
+                    $bill->tenant,
+                    $customer,
+                    (int) $monthBill->year,
+                    (int) $monthBill->month,
+                    $lorry,
+                    $bill->bill_number,
+                    $vehicle['drivers'] ?? [],
+                );
+            }
+        }
+
         return response()->json([
             'bill_number' => $bill->bill_number,
+            'delivery_sheet' => $deliverySheet,
             'admission_date' => $bill->admission_date?->format('Y-m-d'),
             'quotation_date' => $bill->quotation_date?->format('Y-m-d'),
             'delivery_date' => $bill->delivery_date?->format('Y-m-d'),

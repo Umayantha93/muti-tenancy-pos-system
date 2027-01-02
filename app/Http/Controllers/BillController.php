@@ -472,6 +472,17 @@ class BillController extends Controller
         if ($type === BusinessTypes::WHOLESALE) {
             \App\Support\WholesaleBillView::attach($bill);
         }
+        if ($type === BusinessTypes::DELIVERY) {
+            $monthBill = \App\Models\DeliveryMonthBill::query()->where('bill_id', $bill->id)->first();
+            if ($monthBill) {
+                $bill->setAttribute('delivery_month', [
+                    'customer_id' => $monthBill->customer_id,
+                    'lorry_id' => $monthBill->delivery_lorry_id,
+                    'year' => $monthBill->year,
+                    'month' => $monthBill->month,
+                ]);
+            }
+        }
 
         $bill->hideRejectionCommentUnlessVisible(request()->user());
 

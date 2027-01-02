@@ -50,6 +50,7 @@ class IslandFreightSeeder extends Seeder
             $this->seedDriverRates($crew);
             $this->seedOrders($owner, $companies, $crew, $lorries);
             $this->seedExpenses($owner);
+            $this->call(IslandFreightPaymentsSeeder::class);
         } finally {
             Auth::logout();
             BranchContext::clear();
